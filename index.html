@@ -14,6 +14,8 @@ input:not([type=checkbox]),select{display:block;width:100%;box-sizing:border-box
 button,.btn{font:600 16px Barlow,sans-serif;padding:10px 16px;border:0;border-radius:6px;background:var(--acc);color:var(--bg);text-decoration:none;cursor:pointer;display:inline-block}
 button:disabled{opacity:.5}
 #map{height:48vh;color:#222}
+input[type=range]:not([hidden]){padding:0;border:0;background:none}
+[hidden]{display:none!important}
 header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
 #msg{white-space:pre-line}
 #bar{display:flex;height:22px;border-radius:6px;overflow:hidden}
@@ -30,8 +32,11 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Tolleranza ±10%. Priorità: regole del profilo, destinazioni, dislivello, distanza.</li>
 <li>Waypoint ogni 5–10 km circa, più le destinazioni.</li>
 <li>Strada: niente sterrato, gravel, sentieri non pavimentati o tratti con mtb:scale.</li>
-<li>Gravel: preferisce l’asfalto, ammette sterrato, massimo mtb:scale 0 (S0).</li>
-<li>MTB: preferisce sterrato e sentieri, massimo mtb:scale 3 (S3).</li>
+<li>Gravel: massimo mtb:scale 0 (S0); cursore predefinito 30% sterrato.</li>
+<li>MTB: massimo mtb:scale 3 (S3); cursore predefinito 80% sterrato.</li>
+<li>Personalizzato: mtb:scale massimo a scelta; cursore predefinito 50%.</li>
+<li>La percentuale di sterrato è un obiettivo, non una garanzia. I tratti senza dato contano come sterrato.</li>
+<li>Pendenza filtrata con media mobile su 40 m.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
 </ul><button type="button" onclick="info.close()">Chiudi</button></dialog>
@@ -41,7 +46,9 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <label>Distanza (km)<input id="km" type="number" min="5" max="250" required value="60"></label>
 <label>Dislivello positivo (m)<input id="up" type="number" min="50" required value="800"></label>
 <label>Senso<select id="dir"><option value="1">Orario</option><option value="0">Antiorario</option></select></label>
-<label>Tipo di bici<select id="prof_"><option value="0">Strada</option><option value="1">Gravel</option><option value="2">MTB</option></select><small id="pdesc"></small></label>
+<label>Tipo di bici<select id="prof_"><option value="0">Strada</option><option value="1">Gravel</option><option value="2">MTB</option><option value="3">Personalizzato</option></select><small id="pdesc"></small></label>
+<label id="mmaxBox" hidden>mtb:scale massimo ammesso<select id="mmax"><option value="0">0 (S0)</option><option value="1">1 (S1)</option><option value="2" selected>2 (S2)</option><option value="3">3 (S3)</option><option value="4">4 (S4)</option><option value="5">5 (S5)</option><option value="6">6</option></select></label>
+<label id="mixBox" class="w" hidden>Fondo desiderato<input type="range" id="mix" min="0" max="100" step="5"><span style="display:flex;justify-content:space-between"><small>100% asfalto</small><small>100% sterrato</small></span><small id="mixTxt"></small></label>
 <div class="w"><button id="go">Genera percorso</button></div>
 </form>
 <p id="msg" role="status"></p>
@@ -110,13 +117,15 @@ const NAM=['Asfalto','Lastricato o pavé','Gravel','Sterrato, n.d. o altro'];
 const surf=t=>(/(?:^| )surface=(\S+)/.exec(t||'')||[])[1]||'';
 const terr=t=>{const s=surf(t);return /^(asphalt|paved|concrete)/.test(s)?0:/^(paving_stones|sett|cobblestone|unhewn)/.test(s)?1:/^(gravel|fine_gravel|compacted|pebblestone)/.test(s)?2:3};
 const mtb=t=>{const m=/(?:^| )mtb:scale=(\d)/.exec(t||'');return m?+m[1]:-1};
-const bad=(t,b)=>b?mtb(t)>(b==1?0:3):mtb(t)>=0||/^(gravel|fine_gravel|compacted|ground|dirt|earth|unpaved|grass|sand|mud|pebblestone)/.test(surf(t))||/highway=(track|path|bridleway)/.test(t)&&terr(t)>1;
-function brf(t){
- const main=(p,q,o)=>`switch highway=primary|primary_link ${p} switch highway=secondary|secondary_link ${q} ${o}`;
- const cost=[
- `switch or unpaved or not mtb:scale= and trail not paved 10000 switch cyc 1 ${main(2.2,1.4,1.15)}`,
- `switch not or mtb:scale= mtb:scale=0-|0|0+ 10000 switch unpaved 1.4 switch and trail not paved 1.6 switch highway=footway|pedestrian 3 switch cyc 1 ${main(2.2,1.4,1.1)}`,
- `switch mtb:scale=4|5|6 10000 switch not mtb:scale= 1 switch and trail not paved 1.1 switch unpaved 1.15 switch cyc 1.5 ${main(3.5,2.5,1.9)}`][t];
+const bad=(t,m)=>m>=0?mtb(t)>m:mtb(t)>=0||/^(gravel|fine_gravel|compacted|ground|dirt|earth|unpaved|grass|sand|mud|pebblestone)/.test(surf(t))||/highway=(track|path|bridleway)/.test(t)&&terr(t)>1;
+function brf(t,q){
+ const main=(p,r,o)=>`switch highway=primary|primary_link ${p} switch highway=secondary|secondary_link ${r} ${o}`;
+ let cost=`switch or unpaved or not mtb:scale= and trail not paved 10000 switch cyc 1 ${main(2.2,1.4,1.15)}`;
+ if(t){
+  const u=1+10*Math.max(0,.5-q.p), a=1+10*Math.max(0,q.p-.5), x=v=>v.toFixed(2);
+  const over=['1-','1','1+','2-','2','2+','3','4','5','6'].filter(v=>parseInt(v)>q.max).join('|');
+  cost=(over?`switch mtb:scale=${over} 10000 `:'')+`switch or unpaved or not mtb:scale= and trail not paved ${x(u)} switch highway=footway|pedestrian ${x(3*a)} switch cyc ${x(a)} ${main(x(2.5*a),x(1.5*a),x(1.15*a))}`;
+ }
  return `---context:global
 assign validForBikes 1
 assign processUnusedTags 1
@@ -137,8 +146,8 @@ assign costfactor switch or blocked wrongway 10000 ${cost}
 ---context:node
 assign initialcost 0`;
 }
-async function upload(t){
- const j=await(await fetch('https://brouter.de/brouter/profile',{method:'POST',body:brf(t)})).json();
+async function upload(t,q){
+ const j=await(await fetch('https://brouter.de/brouter/profile',{method:'POST',body:brf(t,q)})).json();
  if(j.error||!j.profileid)throw Error(j.error||'profilo rifiutato');return j.profileid;
 }
 function tagged(f){
@@ -148,22 +157,34 @@ function tagged(f){
  c.forEach((p,i)=>{const mid=(L[i]+L[Math.max(i-1,0)])/2/L[L.length-1]*tot;while(mid>acc&&n<m.length-1)acc+=+m[++n][di];p[3]=m[n][ti]});
  return c;
 }
-function analyze(f,dests,D,U,type){
- const c=prune(tagged(f),dests),cum=[0],E=new Set(),ter=[0,0,0,0];let rep=0,wrong=0,nd=0,maxM=-1;
- for(let i=1;i<c.length;i++){const d=hav(c[i-1],c[i]),a=key(c[i-1]),b=key(c[i]),e=a<b?a+b:b+a,t=c[i][3]||'';cum.push(cum[i-1]+d);E.has(e)?rep+=d:E.add(e);
-  ter[terr(t)]+=d;if(!surf(t))nd+=d;if(bad(t,type))wrong+=d;maxM=Math.max(maxM,mtb(t))}
- let up=0,ref=c[0][2]||0,j=0;const sl=[],top=[];
- c.forEach((p,i)=>{const h=p[2]??ref;if(h>ref+5){up+=h-ref;ref=h}else if(h<ref-5)ref=h;
-  while(cum[i]-cum[j+1]>=.1)j++;
-  if(cum[i]-cum[j]>=.1){const s=(h-c[j][2])/(cum[i]-cum[j])/10;if(s>0)sl.push({s,i})}});
- for(const o of sl.sort((a,b)=>b.s-a.s)){if(top.every(q=>Math.abs(cum[q.i]-cum[o.i])>.5))top.push(o);if(top.length==3)break}
- const max=top[0]?.s||0;top.reverse();
- const dist=cum[cum.length-1],eD=Math.abs(dist-D)/D,eU=Math.abs(up-U)/U,ov=rep/dist;
- const miss=dests.filter(t=>!c.some(q=>hav(q,t)<1)).length;
- return {f,c,cum,dist,up,max,top,ter,nd,wrong,maxM,ov,miss,eD,eU,
-  score:miss*1000+(wrong>.2?500+wrong*10:0)+(eU>.1?100+eU*100:eU*5)+eD*10+ov*15,ok:eD<=.1&&eU<=.1&&ov<=.08&&!miss&&wrong<=.2};
+function interp(c,cum,s){
+ let lo=0,hi=cum.length-1;while(hi-lo>1){const m=(lo+hi)>>1;cum[m]<=s?lo=m:hi=m}
+ const a=c[lo],b=c[hi],t=Math.min(1,Math.max(0,(s-cum[lo])/(cum[hi]-cum[lo]||1)));
+ return [a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1]),a[2]+t*(b[2]-a[2]),b[3]];
 }
-async function search(start,dests,D,U,cw,profile,type){
+// media mobile della pendenza su 40 m (±20 m attorno al punto)
+function slopeAt(c,cum,s){
+ const a=Math.max(0,s-.02),b=Math.min(cum[cum.length-1],s+.02);
+ return b>a?(interp(c,cum,b)[2]-interp(c,cum,a)[2])/(b-a)/10:0;
+}
+function analyze(f,dests,D,U,q){
+ const c=prune(tagged(f),dests),cum=[0],E=new Set(),ter=[0,0,0,0];let rep=0,wrong=0,nd=0,maxM=-1;
+ let z=c.find(p=>p[2]!=null)?.[2]??0;for(const p of c){if(p[2]==null)p[2]=z;else z=p[2]}
+ for(let i=1;i<c.length;i++){const d=hav(c[i-1],c[i]),a=key(c[i-1]),b=key(c[i]),e=a<b?a+b:b+a,t=c[i][3]||'';cum.push(cum[i-1]+d);E.has(e)?rep+=d:E.add(e);
+  ter[terr(t)]+=d;if(!surf(t))nd+=d;if(bad(t,q.max))wrong+=d;maxM=Math.max(maxM,mtb(t))}
+ let up=0,ref=c[0][2];
+ for(const p of c){const h=p[2];if(h>ref+5){up+=h-ref;ref=h}else if(h<ref-5)ref=h}
+ const dist=cum[cum.length-1],sl=[],top=[];
+ for(let s=0;s<=dist;s+=.01){const v=slopeAt(c,cum,s);if(v>0)sl.push({s,v})}
+ for(const o of sl.sort((a,b)=>b.v-a.v)){if(top.every(t=>Math.abs(t.s-o.s)>.5))top.push(o);if(top.length==3)break}
+ const max=top[0]?.v||0;top.reverse();
+ const eD=Math.abs(dist-D)/D,eU=Math.abs(up-U)/U,ov=rep/dist,share=(ter[2]+ter[3])/dist;
+ const mixErr=q.p==null?0:Math.abs(share-q.p);
+ const miss=dests.filter(t=>!c.some(p=>hav(p,t)<1)).length;
+ return {f,c,cum,dist,up,max,top,ter,nd,wrong,maxM,ov,miss,eD,eU,share,mixOk:mixErr<=.15,
+  score:miss*1000+(wrong>.2?500+wrong*10:0)+(eU>.1?100+eU*100:eU*5)+eD*10+ov*15+mixErr*8,ok:eD<=.1&&eU<=.1&&ov<=.08&&!miss&&wrong<=.2};
+}
+async function search(start,dests,D,U,cw,profile,q){
  let best,err,fails=0;const n=dests.length+1;
  const g=guide(start,dests,0,0,cw),per=g.slice(1).reduce((a,p,i)=>a+hav(g[i],p),0);
  const tries=[...Array(Math.min(n,4)+1).keys()].map(v=>[v,0]).concat([[0,1]]);
@@ -176,9 +197,9 @@ async function search(start,dests,D,U,cw,profile,type){
     await sleep(500);
     try{
      const pts=guide(start,dests,k,v,cw).map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join('|');
-     const r=analyze((await getJSON(`https://brouter.de/brouter?lonlats=${pts}&profile=${profile}&alternativeidx=${alt}&format=geojson`)).features[0],dests,D,U,type);
+     const r=analyze((await getJSON(`https://brouter.de/brouter?lonlats=${pts}&profile=${profile}&alternativeidx=${alt}&format=geojson`)).features[0],dests,D,U,q);
      if(!best||r.score<best.score)best=r;
-     if(r.ok||(T>D&&r.eU<=.1&&r.wrong<=.2&&!r.miss))return;
+     if((r.ok&&r.mixOk)||(T>D&&r.eU<=.1&&r.wrong<=.2&&!r.miss))return;
      const off=(r.dist-T)/T;if(Math.abs(off)<=.08)break;
      off>0?hi=k:lo=k;k=(lo+hi)/2;
     }catch(e){err=e;if(!best&&++fails>=3)throw e;k=(k+lo)/2}
@@ -239,9 +260,9 @@ function drawChart(r){
   plugins:[{id:'marks',afterDatasetsDraw(ch){
    const {ctx,chartArea:a,scales:{x,y}}=ch,inside=X=>X>=a.left&&X<=a.right;
    ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px sans-serif';
-   r.top.forEach((t,n)=>{const X=x.getPixelForValue(r.cum[t.i]),Y=y.getPixelForValue(h[t.i])-13;if(!inside(X))return;
+   r.top.forEach((t,n)=>{const X=x.getPixelForValue(t.s),Y=y.getPixelForValue(interp(r.c,r.cum,t.s)[2])-13;if(!inside(X))return;
     ctx.fillStyle=RED[n];ctx.beginPath();ctx.arc(X,Y,9,0,7);ctx.fill();ctx.fillStyle=n?'#fff':'#500';ctx.fillText(n+1,X,Y)});
-   if(cur>=0){const X=x.getPixelForValue(r.cum[cur]);if(inside(X)){ctx.strokeStyle=Chart.defaults.color;ctx.beginPath();ctx.moveTo(X,a.top);ctx.lineTo(X,a.bottom);ctx.stroke()}}
+   if(cur>=0){const X=x.getPixelForValue(cur);if(inside(X)){ctx.strokeStyle=Chart.defaults.color;ctx.beginPath();ctx.moveTo(X,a.top);ctx.lineTo(X,a.bottom);ctx.stroke()}}
    ctx.restore();
   }}]});
  $('chart').style.touchAction='pan-y';
@@ -249,15 +270,17 @@ function drawChart(r){
 $('chart').onpointerdown=$('chart').onpointermove=e=>{
  if(!chart||!last)return;
  const v=chart.scales.x.getValueForPixel(e.clientX-$('chart').getBoundingClientRect().left);
- let i=last.cum.findIndex(d=>d>=v);if(i<0)i=last.cum.length-1;cur=i;chart.draw();
- const p=last.c[i];cursor.setLngLat(p.slice(0,2)).addTo(map);
- $('read').textContent=`km ${last.cum[i].toFixed(1)}, ${Math.round(p[2]||0)} m, ${NAM[terr(p[3])]}`;
+ cur=Math.min(last.dist,Math.max(0,v));chart.draw();
+ const p=interp(last.c,last.cum,cur);cursor.setLngLat(p.slice(0,2)).addTo(map);
+ $('read').textContent=`km ${cur.toFixed(2)}, ${Math.round(p[2])} m, pendenza ${slopeAt(last.c,last.cum,cur).toFixed(1)}%, ${NAM[terr(p[3])]}`;
 };
 $('left').onclick=()=>chart.pan({x:chart.width/2});
 $('right').onclick=()=>chart.pan({x:-chart.width/2});
 $('infoBtn').onclick=()=>$('info').showModal();
-const DESC=['Solo fondi pavimentati: evita sterrato, gravel e percorsi MTB.','Preferisce l’asfalto, ammette sterrato. Massimo mtb:scale 0 (S0).','Preferisce sterrato e sentieri. Massimo mtb:scale 3 (S3).'];
-($('prof_').onchange=()=>$('pdesc').textContent=DESC[$('prof_').value])();
+const DESC=['Solo fondi pavimentati: evita sterrato, gravel e percorsi MTB.','Ammette sterrato. Massimo mtb:scale 0 (S0).','Sentieri e sterrato fino a mtb:scale 3 (S3).','Scegli la difficoltà massima e il rapporto asfalto/sterrato.'];
+const showMix=()=>$('mixTxt').textContent=`Asfalto/pavé ${100-$('mix').value}%, sterrato/n.d. ${$('mix').value}%`;
+$('mix').oninput=showMix;
+($('prof_').onchange=()=>{const t=+$('prof_').value;$('pdesc').textContent=DESC[t];$('mixBox').hidden=!t;$('mmaxBox').hidden=t!=3;$('mix').value=[0,30,80,50][t];showMix()})();
 function setTheme(t){document.documentElement.dataset.theme=t;$('theme').checked=t=='dark';if(last)drawChart(last)}
 let saved;try{saved=localStorage.getItem('theme')}catch{}
 setTheme(saved||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'));
@@ -279,13 +302,13 @@ async function render(r,wp,places,cw){
  $('fit').onclick=fit;fit();
  $('tab').innerHTML='<tr><th>N.</th><th>Waypoint</th><th>km</th><th>Quota</th></tr>'+wp.map((w,n)=>`<tr><td>${n+1}</td><td>${esc(w.name)}</td><td>${r.cum[w.i].toFixed(1)}</td><td>${Math.round(h[w.i])} m</td></tr>`).join('');
  drawChart(r);
- $('slopes').textContent='Punti più ripidi: '+r.top.map((t,n)=>`${n+1}) ${t.s.toFixed(1)}% al km ${r.cum[t.i].toFixed(1)}`).join('; ');
+ $('slopes').textContent='Punti più ripidi: '+r.top.map((t,n)=>`${n+1}) ${t.v.toFixed(1)}% al km ${t.s.toFixed(1)}`).join('; ');
  $('read').textContent='';
  const tag=(p,x)=>`<${p} lat="${x[1]}" lon="${x[0]}">`;
- const gpx='<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Anello" xmlns="http://www.topografix.com/GPX/1/1">'+wp.map(w=>tag('wpt',r.c[w.i])+`<name>${esc(w.name)}</name></wpt>`).join('')+'<trk><name>Anello</name><trkseg>'+r.c.map(p=>tag('trkpt',p)+(p[2]!=null?`<ele>${p[2]}</ele>`:'')+'</trkpt>').join('')+'</trkseg></trk></gpx>';
+ const gpx='<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Anello" xmlns="http://www.topografix.com/GPX/1/1">'+wp.map(w=>tag('wpt',r.c[w.i])+`<name>${esc(w.name)}</name><sym>Pin, Red</sym></wpt>`).join('')+'<trk><name>Anello</name><trkseg>'+r.c.map(p=>tag('trkpt',p)+(p[2]!=null?`<ele>${p[2]}</ele>`:'')+'</trkpt>').join('')+'</trkseg></trk></gpx>';
  $('gpx').href=URL.createObjectURL(new Blob([gpx],{type:'application/gpx+xml'}));
 }
-function report(r,D,U,note){
+function report(r,D,U,note,q){
  const m=[r.ok?'Percorso entro le tolleranze.':'Nessun anello rispetta tutti i vincoli: questo è il migliore trovato.'];
  if(r.eU<=.1&&r.dist>D*1.1)m.push(`Per raggiungere il dislivello, porta la distanza target a circa ${Math.round(r.dist)} km (+${Math.round(r.dist-D)} km).`);
  else if(r.eU>.1&&r.up<U){const need=Math.round(Math.max(r.dist,D)*U/Math.max(r.up,1));m.push(`Dislivello non raggiunto (${Math.round(r.up)} m su ${U}). Stima indicativa: servirebbero circa ${need} km (+${Math.round(need-D)} km).`)}
@@ -294,6 +317,7 @@ function report(r,D,U,note){
  if(r.wrong>.2)m.push(`Attenzione: ${r.wrong.toFixed(1)} km non rispettano le regole del profilo.`);
  if(r.miss)m.push(`Destinazioni non raggiunte: ${r.miss}.`);
  if(r.maxM>=0)m.push(`Massimo mtb:scale rilevato: ${r.maxM}${r.maxM<6?' (S'+r.maxM+')':''}.`);
+ if(q.p!=null)m.push(`Sterrato/n.d.: ${Math.round(r.share*100)}% (richiesto ${Math.round(q.p*100)}%)${r.mixOk?'.':': non ho trovato un anello più vicino con gli altri vincoli.'}`);
  if(note)m.push(note);
  return m.join('\n');
 }
@@ -305,13 +329,14 @@ $('f').onsubmit=async e=>{
   for(const q of $('dest').value.split(',').map(x=>x.trim()).filter(Boolean))places.push(await geocode(q,places[0].p));
   if(places.length<2)throw Error('Inserisci almeno una destinazione.');
   const cw=$('dir').value=='1',D=+$('km').value,U=+$('up').value,type=+$('prof_').value;
-  const go=p=>search(places[0].p,places.slice(1).map(d=>d.p),D,U,cw,p,type);
+  const q={max:[-1,0,3,+$('mmax').value][type],p:type?+$('mix').value/100:null};
+  const go=p=>search(places[0].p,places.slice(1).map(d=>d.p),D,U,cw,p,q);
   let r,note='';
-  try{r=await go(await upload(type))}
-  catch(x){note=`Non ho potuto applicare il profilo personalizzato (${x.message}): ho usato un profilo standard, le regole non sono garantite.`;r=await go(['fastbike-lowtraffic','trekking','trekking'][type])}
+  try{r=await go(await upload(type,q))}
+  catch(x){note=`Non ho potuto applicare il profilo personalizzato (${x.message}): ho usato un profilo standard, le regole non sono garantite.`;r=await go(['fastbike-lowtraffic','trekking','trekking','trekking'][type])}
   const wp=await waypoints(r,places);
   await render(r,wp,places,cw);
-  say(report(r,D,U,note));
+  say(report(r,D,U,note,q));
  }catch(x){say('Non riesco a generare il percorso. '+x.message)}
  $('go').disabled=false;
 };
