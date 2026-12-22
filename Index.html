@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Anello – giri in bici</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f2f4ee;--fg:#1b2a22;--card:#fff;--line:#cbd3c6;--acc:#1f6b47}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#121a16;--fg:#e6ede7;--card:#1b2620;--line:#35463c;--acc:#5cc493}}
+body{margin:0 auto;max-width:900px;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.45 Barlow,system-ui,sans-serif}
+h1,h2{margin:20px 0 8px}
+form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:end}
+.w{grid-column:1/-1}
+input:not([type=checkbox]),select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
+button,.btn{font:600 16px Barlow,sans-serif;padding:10px 16px;border:0;border-radius:6px;background:var(--acc);color:var(--bg);text-decoration:none;cursor:pointer;display:inline-block}
+button:disabled{opacity:.5}
+#map{height:65vh;color:#222}
+.wp{width:24px;height:24px;border-radius:50%;background:#fff;color:#111;border:3px solid #e0186c;font:600 13px/24px sans-serif;text-align:center;cursor:pointer}
+#stats{display:flex;gap:24px;flex-wrap:wrap}#stats b{display:block;font-size:1.8em}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+</style></head><body>
+<h1>Anello</h1>
+<form id="f">
+<label class="w">Partenza<input id="start" required placeholder="es. Trento"></label>
+<label class="w">Destinazioni, separate da virgole<input id="dest" required placeholder="es. Vezzano, Sarche"></label>
+<label>Distanza (km)<input id="km" type="number" min="5" max="250" required value="60"></label>
+<label>Dislivello positivo (m)<input id="up" type="number" min="50" required value="800"></label>
+<label>Senso<select id="dir"><option value="1">Orario</option><option value="0">Antiorario</option></select></label>
+<label>Tipo di bici<select id="prof_"><option value="trekking">Trekking, ciclabili e secondarie</option><option value="fastbike-lowtraffic">Corsa, poco traffico</option><option value="safety">Massima tranquillità</option></select></label>
+<div class="w"><button id="go">Genera percorso</button></div>
+</form>
+<p id="msg" role="status"></p>
+<div id="out" hidden>
+<p id="desc"></p><div id="stats"></div>
+<h2>Mappa</h2>
+<label><input type="checkbox" id="sat"> Vista satellitare</label><div id="map"></div>
+<h2>Profilo altimetrico</h2>
+<p>Rotella o pizzico per lo zoom, trascina per scorrere. <button id="reset" type="button">Reimposta zoom</button></p>
+<div style="position:relative;height:260px"><canvas id="chart"></canvas></div>
+<h2>Waypoint</h2><div style="overflow-x:auto"><table id="tab"></table></div>
+<p><a id="gpx" class="btn" download="anello.gpx">Scarica GPX</a></p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), sleep=ms=>new Promise(r=>setTimeout(r,ms)), rad=Math.PI/180;
+const hav=(a,b)=>6371*rad*Math.hypot((b[0]-a[0])*Math.cos((a[1]+b[1])/2*rad),b[1]-a[1]);
+const key=p=>p[0].toFixed(5)+','+p[1].toFixed(5);
+const esc=s=>String(s).replace(/[<>&"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const say=t=>$('msg').textContent=t;
+let map,chart,marks=[],cursor;
+
+async function getJSON(u){const r=await fetch(u);if(!r.ok)throw Error((await r.text()).slice(0,150)||r.status);return r.json()}
+async function geocode(q,near){
+ const d=await getJSON('https://photon.komoot.io/api/?limit=1&q='+encodeURIComponent(q)+(near?`&lat=${near[1]}&lon=${near[0]}`:''));
+ const f=d.features[0];if(!f)throw Error('Luogo non trovato: '+q);
+ const p=f.properties;
+ return {p:f.geometry.coordinates,name:q,match:[p.name,p.county||p.city,p.country].filter(Boolean).join(', ')};
+}
+// Punti guida: ordine angolare attorno al baricentro, con un punto "gonfiato" verso l'esterno su ogni lato
+function guide(start,dests,k,v,cw){
+ const c=Math.cos(start[1]*rad);
+ const P=[start,...dests].map(p=>[(p[0]-start[0])*111.32*c,(p[1]-start[1])*110.57]), s=P[0];
+ const cx=P.reduce((a,p)=>a+p[0],0)/P.length, cy=P.reduce((a,p)=>a+p[1],0)/P.length;
+ P.sort((a,b)=>Math.atan2(a[1]-cy,a[0]-cx)-Math.atan2(b[1]-cy,b[0]-cx));
+ const i=P.indexOf(s), Q=[...P.slice(i),...P.slice(0,i)];
+ let o=[];
+ Q.forEach((A,e)=>{const B=Q[(e+1)%Q.length], w=!v?1:e==(v-1)%Q.length?2:.5;
+  o.push(A,[(A[0]+B[0])/2+k*w*(B[1]-A[1]),(A[1]+B[1])/2-k*w*(B[0]-A[0])])});
+ if(cw)o=[o[0],...o.slice(1).reverse()];
+ return [...o,o[0]].map(q=>[start[0]+q[0]/(111.32*c),start[1]+q[1]/110.57]);
+}
+// Elimina avanti-indietro e piccoli cappi (fino a 6 km), salvo quelli che servono una destinazione
+function prune(coords,dests){
+ const o=[],cum=[],seen=new Map();
+ for(const p of coords){
+  const i=seen.get(key(p)), last=o[o.length-1], d=last?cum[cum.length-1]+hav(last,p):0;
+  if(i!==undefined&&d-cum[i]<6){
+   const cut=o.slice(i+1);
+   if(!cut.some(q=>dests.some(t=>hav(q,t)<.3&&hav(p,t)>1))){
+    cut.forEach(q=>{if(seen.get(key(q))>i)seen.delete(key(q))});
+    o.length=cum.length=i+1;continue;
+   }
+  }
+  seen.set(key(p),o.length);o.push(p);cum.push(d);
+ }
+ return o;
+}
+function analyze(f,dests,D,U){
+ const c=prune(f.geometry.coordinates,dests), cum=[0], E=new Set();let rep=0;
+ for(let i=1;i<c.length;i++){const d=hav(c[i-1],c[i]),a=key(c[i-1]),b=key(c[i]),e=a<b?a+b:b+a;cum.push(cum[i-1]+d);E.has(e)?rep+=d:E.add(e)}
+ let up=0,ref=c[0][2]||0,max=0,j=0;
+ c.forEach((p,i)=>{const h=p[2]??ref;
+  if(h>ref+5){up+=h-ref;ref=h}else if(h<ref-5)ref=h;
+  while(cum[i]-cum[j+1]>=.1)j++;
+  if(cum[i]-cum[j]>=.1)max=Math.max(max,(h-c[j][2])/(cum[i]-cum[j])/10||0)});
+ const dist=cum[cum.length-1], eD=Math.abs(dist-D)/D, eU=Math.abs(up-U)/U, ov=rep/dist;
+ const miss=dests.filter(t=>!c.some(q=>hav(q,t)<1)).length;
+ return {f,c,cum,dist,up,max,ov,miss,eD,eU,score:eD*10+eU*10+ov*15+miss*100,ok:eD<=.1&&eU<=.1&&ov<=.08&&!miss};
+}
+async function search(start,dests,D,U,cw,profile){
+ let best,err;const n=dests.length+1;
+ const g=guide(start,dests,0,0,cw), per=g.slice(1).reduce((a,p,i)=>a+hav(g[i],p),0);
+ const k0=Math.sqrt(Math.max((D/1.3/per)**2-1,0))/2;
+ const tries=[...Array(Math.min(n,4)+1).keys()].map(v=>[v,0]).concat([[0,1]]);
+ for(const [t,[v,alt]] of tries.entries()){
+  let lo=n<3?.05:-.3, hi=Math.max(2,k0*2.5), k=Math.max(k0,.2);
+  for(let it=0;it<4;it++){
+   say(`Cerco il percorso: variante ${t+1} di ${tries.length}, tentativo ${it+1}…`);
+   await sleep(500);
+   try{
+    const pts=guide(start,dests,k,v,cw).map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join('|');
+    const r=analyze((await getJSON(`https://brouter.de/brouter?lonlats=${pts}&profile=${profile}&alternativeidx=${alt}&format=geojson`)).features[0],dests,D,U);
+    if(!best||r.score<best.score)best=r;
+    if(r.ok)return r;
+    if(r.eD<=.08)break;
+    r.dist>D?hi=k:lo=k;k=(lo+hi)/2;
+   }catch(e){err=e;k=(k+lo)/2}
+  }
+ }
+ if(!best)throw err;
+ return best;
+}
+async function waypoints(r,places){
+ const near=p=>r.c.reduce((b,q,i)=>hav(q,p)<hav(r.c[b],p)?i:b,0);
+ const A=[{i:0,name:'Partenza: '+places[0].name},...places.slice(1).map(d=>({i:near(d.p),name:d.name})).sort((a,b)=>a.i-b.i),{i:r.c.length-1,name:'Arrivo: '+places[0].name}];
+ const out=[A[0]];
+ for(let a=1;a<A.length;a++){
+  const s0=r.cum[A[a-1].i], gap=r.cum[A[a].i]-s0;
+  let n=Math.max(1,Math.round(gap/7.5));if(gap/n>10)n++;
+  for(let s=1;s<n;s++)out.push({i:r.cum.findIndex(x=>x>=s0+gap*s/n)});
+  out.push(A[a]);
+ }
+ say('Assegno i nomi ai waypoint…');
+ for(const w of out)if(!w.name){
+  const q=r.c[w.i];
+  try{const p=(await getJSON(`https://photon.komoot.io/reverse?lon=${q[0]}&lat=${q[1]}`)).features[0].properties;w.name=[p.name||p.street,p.city||p.county].filter(Boolean).join(', ')}catch{}
+  w.name=w.name||'Punto di passaggio';
+ }
+ return out;
+}
+function mix(f){
+ const [h,...rows]=f.properties.messages, di=h.indexOf('Distance'), ti=h.indexOf('WayTags');
+ let t=0;const s=[0,0,0], re=[/highway=cycleway|route_bicycle_\w+=yes/,/highway=(primary|trunk)/,/surface=(gravel|fine_gravel|unpaved|ground|dirt|compacted|sand|grass)/];
+ rows.forEach(x=>{const d=+x[di];t+=d;re.forEach((e,i)=>{if(e.test(x[ti]))s[i]+=d})});
+ return s.map(x=>Math.round(100*x/t||0));
+}
+async function initMap(){
+ if(map)return;
+ map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[11,46],zoom:7});
+ map.addControl(new maplibregl.NavigationControl());map.addControl(new maplibregl.FullscreenControl());
+ await new Promise(r=>map.on('load',r));
+ map.addSource('sat',{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Immagini © Esri, Maxar, Earthstar Geographics'});
+ map.addLayer({id:'sat',type:'raster',source:'sat',layout:{visibility:'none'}});
+ map.addSource('trk',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+ map.addLayer({id:'trk',type:'line',source:'trk',layout:{'line-join':'round'},paint:{'line-color':'#e0186c','line-width':5}});
+ cursor=new maplibregl.Marker({color:'#1f9d67'});
+}
+$('sat').onchange=e=>map.setLayoutProperty('sat','visibility',e.target.checked?'visible':'none');
+$('reset').onclick=()=>chart.resetZoom();
+
+async function render(r,wp,places,cw){
+ $('out').hidden=false;await initMap();map.resize();
+ const ll=p=>p.slice(0,2), h=r.c.map(p=>p[2]||0), [cy,main,dirt]=mix(r.f);
+ const via=wp.filter(w=>places.slice(1).some(d=>d.name==w.name)).map(w=>w.name);
+ $('desc').textContent=`Anello in senso ${cw?'orario':'antiorario'} da ${places[0].name} passando per ${via.join(', ')}. Circa ${cy}% su ciclabili o itinerari ciclistici, ${main}% su strade principali, ${dirt}% su sterrato. Quote tra ${Math.round(Math.min(...h))} e ${Math.round(Math.max(...h))} m. Tratti ripercorsi: ${Math.round(r.ov*100)}%. Luoghi riconosciuti: ${places.map(p=>p.match).join('; ')}.`;
+ $('stats').innerHTML=`<div>Distanza<b>${r.dist.toFixed(1)} km</b></div><div>Dislivello positivo<b>${Math.round(r.up)} m</b></div><div>Pendenza massima (stima)<b>${r.max.toFixed(1)}%</b></div>`;
+ map.getSource('trk').setData({type:'Feature',geometry:{type:'LineString',coordinates:r.c.map(ll)}});
+ marks.forEach(m=>m.remove());
+ marks=wp.map((w,n)=>{const e=document.createElement('div');e.className='wp';e.textContent=n+1;
+  return new maplibregl.Marker({element:e}).setLngLat(ll(r.c[w.i])).setPopup(new maplibregl.Popup().setText(`${w.name}, km ${r.cum[w.i].toFixed(1)}`)).addTo(map)});
+ map.fitBounds(r.c.reduce((b,p)=>b.extend(ll(p)),new maplibregl.LngLatBounds()),{padding:40});
+ $('tab').innerHTML='<tr><th>N.</th><th>Waypoint</th><th>km</th><th>Quota</th></tr>'+wp.map((w,n)=>`<tr><td>${n+1}</td><td>${esc(w.name)}</td><td>${r.cum[w.i].toFixed(1)}</td><td>${Math.round(h[w.i])} m</td></tr>`).join('');
+ chart?.destroy();Chart.defaults.color=getComputedStyle(document.body).color;
+ chart=new Chart($('chart'),{type:'line',data:{datasets:[{data:h.map((y,i)=>({x:r.cum[i],y})),borderColor:'#1f9d67',backgroundColor:'#1f9d6744',fill:true,pointRadius:0,borderWidth:2}]},
+  options:{maintainAspectRatio:false,animation:false,parsing:false,interaction:{mode:'nearest',axis:'x',intersect:false},
+  onHover:(e,a)=>{if(a[0])cursor.setLngLat(ll(r.c[a[0].index])).addTo(map)},
+  scales:{x:{type:'linear',min:0,max:r.dist,title:{display:true,text:'km'}},y:{title:{display:true,text:'m'}}},
+  plugins:{legend:{display:false},zoom:{limits:{x:{min:0,max:r.dist,minRange:1}},pan:{enabled:true,mode:'x'},zoom:{wheel:{enabled:true},pinch:{enabled:true},mode:'x'}}}}});
+ const tag=(p,x)=>`<${p} lat="${x[1]}" lon="${x[0]}">`;
+ const gpx='<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Anello" xmlns="http://www.topografix.com/GPX/1/1">'+wp.map(w=>tag('wpt',r.c[w.i])+`<name>${esc(w.name)}</name></wpt>`).join('')+'<trk><name>Anello</name><trkseg>'+r.c.map(p=>tag('trkpt',p)+(p[2]!=null?`<ele>${p[2]}</ele>`:'')+'</trkpt>').join('')+'</trkseg></trk></gpx>';
+ $('gpx').href=URL.createObjectURL(new Blob([gpx],{type:'application/gpx+xml'}));
+}
+$('f').onsubmit=async e=>{
+ e.preventDefault();$('go').disabled=true;$('out').hidden=true;
+ try{
+  say('Cerco i luoghi…');
+  const places=[await geocode($('start').value)];
+  for(const q of $('dest').value.split(',').map(s=>s.trim()).filter(Boolean))places.push(await geocode(q,places[0].p));
+  if(places.length<2)throw Error('Inserisci almeno una destinazione.');
+  const cw=$('dir').value=='1';
+  const r=await search(places[0].p,places.slice(1).map(d=>d.p),+$('km').value,+$('up').value,cw,$('prof_').value);
+  const wp=await waypoints(r,places);
+  await render(r,wp,places,cw);
+  say(r.ok?'Percorso entro le tolleranze.':`Attenzione: nessun anello rispetta tutti i vincoli. Questo è il migliore trovato (scarto distanza ${Math.round(r.eD*100)}%, dislivello ${Math.round(r.eU*100)}%${r.miss?', destinazioni non raggiunte: '+r.miss:''}). Prova a cambiare target o destinazioni.`);
+ }catch(x){say('Non riesco a generare il percorso. '+x.message)}
+ $('go').disabled=false;
+};
+</script></body></html>
