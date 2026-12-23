@@ -51,7 +51,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Pendenza filtrata con media mobile su 40 m.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.7</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.8</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <div class="w ac"><label>Destinazioni, separate da virgole<input id="dest" required autocomplete="off" placeholder="es. Vezzano, Sarche"></label><ul id="sg-dest" hidden></ul></div>
@@ -284,11 +284,11 @@ function drawChart(r){
     const p=interp(r.c,r.cum,cur),k=terr(p[3]),css=getComputedStyle(document.documentElement);
     ctx.lineWidth=1;ctx.strokeStyle=Chart.defaults.color;ctx.beginPath();ctx.moveTo(X,a.top);ctx.lineTo(X,a.bottom);ctx.stroke();
     ctx.font='12px sans-serif';ctx.textAlign='left';
-    const r1=`Quota ${Math.round(p[2])} m · Pendenza ${slopeAt(r.c,r.cum,cur).toFixed(1)}%`,r2=NAM[k];
-    const w=Math.max(ctx.measureText(r1).width,ctx.measureText(r2).width+14)+12,L=Math.max(0,Math.min(ch.width-w,X-w/2)),T=a.top-40;
+    const r1=`Quota ${Math.round(p[2])} m · Pendenza ${slopeAt(r.c,r.cum,cur).toFixed(1)}%`,r2=`${cur.toFixed(1)} km · `,n2=ctx.measureText(r2).width;
+    const w=Math.max(ctx.measureText(r1).width,n2+14+ctx.measureText(NAM[k]).width)+12,L=Math.max(0,Math.min(ch.width-w,X-w/2)),T=a.top-40;
     ctx.fillStyle=css.getPropertyValue('--card');ctx.fillRect(L,T,w,40);ctx.strokeRect(L,T,w,40);
-    ctx.fillStyle=COL[k];ctx.fillRect(L+6,T+25,9,9);
-    ctx.fillStyle=Chart.defaults.color;ctx.fillText(r1,L+6,T+12);ctx.fillText(r2,L+20,T+30);
+    ctx.fillStyle=COL[k];ctx.fillRect(L+6+n2,T+25,9,9);
+    ctx.fillStyle=Chart.defaults.color;ctx.fillText(r1,L+6,T+12);ctx.fillText(r2,L+6,T+30);ctx.fillText(NAM[k],L+20+n2,T+30);
    }}
    ctx.restore();
   }}]});
