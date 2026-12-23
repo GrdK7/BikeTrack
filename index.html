@@ -16,6 +16,8 @@ button:disabled{opacity:.5}
 #map{height:48vh;color:#222}
 input[type=range]:not([hidden]){padding:0;border:0;background:none}
 [hidden]{display:none!important}
+#pctl{position:absolute;top:0;right:0;display:flex}#pctl button+button{border-top:0;border-left:1px solid #ddd}
+#sat[aria-pressed=true]{background:#bfe3cf}
 header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
 #msg{white-space:pre-line}
 #bar{display:flex;height:22px;border-radius:6px;overflow:hidden}
@@ -29,7 +31,9 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <dialog id="info"><h2>Come viene creato il percorso</h2><ul>
 <li>Anello con destinazioni in ordine geografico, in senso orario o antiorario, con punti guida per raggiungere la distanza.</li>
 <li>Rimuove avanti-indietro e piccoli cappi fino a 6 km, salvo quelli che servono una destinazione.</li>
-<li>Tolleranza ±10%. Priorità: regole del profilo, destinazioni, dislivello, distanza.</li>
+<li>Tolleranza ±10%. Pesi: distanza 40%, dislivello 30%, percentuale asfalto/sterrato 30%.</li>
+<li>Strada (senza cursore): il vincolo sul fondo viene prima di dislivello e distanza.</li>
+<li>Destinazioni e limite mtb:scale hanno sempre la precedenza.</li>
 <li>Waypoint ogni 5–10 km circa, più le destinazioni.</li>
 <li>Strada: niente sterrato, gravel, sentieri non pavimentati o tratti con mtb:scale.</li>
 <li>Gravel: massimo mtb:scale 0 (S0); cursore predefinito 30% sterrato.</li>
@@ -39,7 +43,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Pendenza filtrata con media mobile su 40 m.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.3</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <label class="w">Partenza<input id="start" required placeholder="es. Trento"></label>
 <label class="w">Destinazioni, separate da virgole<input id="dest" required placeholder="es. Vezzano, Sarche"></label>
@@ -56,10 +60,10 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <p id="desc"></p><div id="stats"></div>
 <h2>Terreno</h2><div id="bar"></div><ul id="leg"></ul>
 <h2>Mappa</h2>
-<label><input type="checkbox" id="sat"> Vista satellitare</label> <button type="button" id="fit">Adatta al percorso</button><div id="map"></div>
+<div id="map"></div>
 <h2>Profilo altimetrico</h2>
-<p>Scorri col dito o col mouse per vedere il punto sulla mappa; pizzico o rotella per lo zoom.<br><button id="left" type="button">◀</button> <button id="right" type="button">▶</button> <button id="reset" type="button">Reimposta zoom</button></p><p id="read"></p>
-<div style="position:relative;height:260px"><canvas id="chart"></canvas></div>
+<p>Scorri col dito o col mouse per vedere il punto sulla mappa; pizzico o rotella per lo zoom.</p><p id="read"></p>
+<div style="position:relative;height:290px"><canvas id="chart"></canvas><div class="maplibregl-ctrl-group" id="pctl"><button type="button" id="left" aria-label="Scorri a sinistra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button><button type="button" id="right" aria-label="Scorri a destra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button><button type="button" id="reset" aria-label="Reimposta zoom"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a5 5 0 1 0 2-4M7 2v4h4"/></svg></button></div></div>
 <p id="slopes"></p>
 <h2>Waypoint</h2><div style="overflow-x:auto"><table id="tab"></table></div>
 <p><a id="gpx" class="btn" download="anello.gpx">Scarica GPX</a></p>
@@ -181,11 +185,11 @@ function analyze(f,dests,D,U,q){
  const eD=Math.abs(dist-D)/D,eU=Math.abs(up-U)/U,ov=rep/dist,share=(ter[2]+ter[3])/dist;
  const mixErr=q.p==null?0:Math.abs(share-q.p);
  const miss=dests.filter(t=>!c.some(p=>hav(p,t)<1)).length;
- return {f,c,cum,dist,up,max,top,ter,nd,wrong,maxM,ov,miss,eD,eU,share,mixOk:mixErr<=.15,
-  score:miss*1000+(wrong>.2?500+wrong*10:0)+(eU>.1?100+eU*100:eU*5)+eD*10+ov*15+mixErr*8,ok:eD<=.1&&eU<=.1&&ov<=.08&&!miss&&wrong<=.2};
+ return {f,c,cum,dist,up,max,top,ter,nd,wrong,maxM,ov,miss,eD,eU,share,mixOk:mixErr<=.1,
+  score:miss*1000+wrong*100+4*eD+3*eU+3*mixErr+6*ov,ok:eD<=.1&&eU<=.1&&ov<=.08&&!miss&&wrong<=.2&&mixErr<=.1};
 }
 async function search(start,dests,D,U,cw,profile,q){
- let best,err,fails=0;const n=dests.length+1;
+ let best,err,hint,fails=0;const n=dests.length+1;
  const g=guide(start,dests,0,0,cw),per=g.slice(1).reduce((a,p,i)=>a+hav(g[i],p),0);
  const tries=[...Array(Math.min(n,4)+1).keys()].map(v=>[v,0]).concat([[0,1]]);
  async function run(T,list){
@@ -199,7 +203,8 @@ async function search(start,dests,D,U,cw,profile,q){
      const pts=guide(start,dests,k,v,cw).map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join('|');
      const r=analyze((await getJSON(`https://brouter.de/brouter?lonlats=${pts}&profile=${profile}&alternativeidx=${alt}&format=geojson`)).features[0],dests,D,U,q);
      if(!best||r.score<best.score)best=r;
-     if((r.ok&&r.mixOk)||(T>D&&r.eU<=.1&&r.wrong<=.2&&!r.miss))return;
+     if(r.eU<=.1&&r.wrong<=.2&&!r.miss&&!(hint<r.dist))hint=r.dist;
+     if(r.ok||(T>D&&r.eU<=.1&&r.wrong<=.2&&!r.miss))return;
      const off=(r.dist-T)/T;if(Math.abs(off)<=.08)break;
      off>0?hi=k:lo=k;k=(lo+hi)/2;
     }catch(e){err=e;if(!best&&++fails>=3)throw e;k=(k+lo)/2}
@@ -209,7 +214,7 @@ async function search(start,dests,D,U,cw,profile,q){
  await run(D,tries);
  if(!best)throw err;
  if(!best.ok&&best.eU>.1&&best.up<U)await run(Math.min(250,D*Math.min(2,Math.max(1.15,U/best.up))),tries.slice(0,3));
- return best;
+ best.hint=hint;return best;
 }
 async function waypoints(r,places){
  const near=p=>r.c.reduce((b,q,i)=>hav(q,p)<hav(r.c[b],p)?i:b,0);
@@ -239,6 +244,8 @@ async function initMap(){
  if(map)return;
  map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[11,46],zoom:7});
  map.addControl(new maplibregl.NavigationControl());map.addControl(new maplibregl.FullscreenControl());
+ map.addControl({onAdd(){const d=document.createElement('div');d.className='maplibregl-ctrl maplibregl-ctrl-group';d.innerHTML=`<button type="button" id="fit" aria-label="Adatta al percorso"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 12l2-4 2 4 2-4"/></svg></button><button type="button" id="sat" aria-label="Vista satellitare" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3l8 4-8 4-8-4zM2 11l8 4 8-4M2 14l8 4 8-4"/></svg></button>`;return d},onRemove(){}});
+ $('sat').onclick=()=>{if(!map.getLayer('sat'))return;const on=$('sat').getAttribute('aria-pressed')!='true';$('sat').setAttribute('aria-pressed',on);map.setLayoutProperty('sat','visibility',on?'visible':'none')};
  await new Promise(r=>map.on('load',r));
  map.addSource('sat',{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Immagini © Esri, Maxar, Earthstar Geographics'});
  map.addLayer({id:'sat',type:'raster',source:'sat',layout:{visibility:'none'}});
@@ -246,7 +253,7 @@ async function initMap(){
  map.addLayer({id:'trk',type:'line',source:'trk',layout:{'line-join':'round'},paint:{'line-color':'#e0186c','line-width':5}});
  cursor=new maplibregl.Marker({color:'#1f9d67'});
 }
-$('sat').onchange=e=>map.setLayoutProperty('sat','visibility',e.target.checked?'visible':'none');
+
 $('reset').onclick=()=>chart.resetZoom();
 
 let last,cur=-1;
@@ -254,7 +261,7 @@ function drawChart(r){
  const h=r.c.map(p=>p[2]||0),col=x=>COL[terr(r.c[x.p1DataIndex][3])];
  chart?.destroy();Chart.defaults.color=getComputedStyle(document.body).color;
  chart=new Chart($('chart'),{type:'line',data:{datasets:[{data:h.map((y,i)=>({x:r.cum[i],y})),fill:'start',pointRadius:0,borderWidth:2,segment:{borderColor:col,backgroundColor:x=>col(x)+'66'}}]},
-  options:{maintainAspectRatio:false,animation:false,parsing:false,events:[],layout:{padding:{top:24}},
+  options:{maintainAspectRatio:false,animation:false,parsing:false,events:[],layout:{padding:{top:56}},
   scales:{x:{type:'linear',min:0,max:r.dist,title:{display:true,text:'km'}},y:{title:{display:true,text:'m'}}},
   plugins:{legend:{display:false},tooltip:{enabled:false},zoom:{limits:{x:{min:0,max:r.dist,minRange:1}},pan:{enabled:false,mode:'x'},zoom:{wheel:{enabled:true},pinch:{enabled:true},mode:'x'}}}},
   plugins:[{id:'marks',afterDatasetsDraw(ch){
@@ -311,7 +318,7 @@ async function render(r,wp,places,cw){
 function report(r,D,U,note,q){
  const m=[r.ok?'Percorso entro le tolleranze.':'Nessun anello rispetta tutti i vincoli: questo è il migliore trovato.'];
  if(r.eU<=.1&&r.dist>D*1.1)m.push(`Per raggiungere il dislivello, porta la distanza target a circa ${Math.round(r.dist)} km (+${Math.round(r.dist-D)} km).`);
- else if(r.eU>.1&&r.up<U){const need=Math.round(Math.max(r.dist,D)*U/Math.max(r.up,1));m.push(`Dislivello non raggiunto (${Math.round(r.up)} m su ${U}). Stima indicativa: servirebbero circa ${need} km (+${Math.round(need-D)} km).`)}
+ else if(r.eU>.1&&r.up<U){const need=Math.round(r.hint||Math.max(r.dist,D)*U/Math.max(r.up,1));m.push(`Dislivello non raggiunto (${Math.round(r.up)} m su ${U}). `+(need>D*1.1?`Per raggiungerlo porta la distanza target a circa ${need} km (+${Math.round(need-D)} km)${r.hint?'':', stima indicativa'}.`:'Un anello con quel dislivello penalizzerebbe di più gli altri vincoli.'))}
  else if(r.eU>.1)m.push(`Il dislivello supera il target (${Math.round(r.up)} m).`);
  else if(r.dist<D*.9)m.push(`Distanza sotto il target: ${r.dist.toFixed(1)} km.`);
  if(r.wrong>.2)m.push(`Attenzione: ${r.wrong.toFixed(1)} km non rispettano le regole del profilo.`);
