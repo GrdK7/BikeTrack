@@ -51,7 +51,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Pendenza filtrata con media mobile su 40 m.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.6</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.7</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <div class="w ac"><label>Destinazioni, separate da virgole<input id="dest" required autocomplete="off" placeholder="es. Vezzano, Sarche"></label><ul id="sg-dest" hidden></ul></div>
@@ -72,15 +72,13 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <div id="map"></div>
 <h2>Profilo altimetrico</h2>
 
-<div style="position:relative;height:306px"><canvas id="chart"></canvas><div class="maplibregl-ctrl-group" id="pctl"><button type="button" id="left" aria-label="Scorri a sinistra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button><button type="button" id="right" aria-label="Scorri a destra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button><button type="button" id="reset" aria-label="Reimposta zoom"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a5 5 0 1 0 2-4M7 2v4h4"/></svg></button></div></div>
+<div style="position:relative;height:306px"><canvas id="chart"></canvas><div class="maplibregl-ctrl-group" id="pctl"><button type="button" id="left" aria-label="Scorri a sinistra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button><button type="button" id="right" aria-label="Scorri a destra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button><button type="button" id="reset" aria-label="Adatta al percorso"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 12l2-4 2 4 2-4"/></svg></button></div></div>
 <div id="slopes"></div>
 
 <p><a id="gpx" class="btn" download="anello.gpx">Scarica GPX</a></p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
 <script>
 const $=id=>document.getElementById(id), sleep=ms=>new Promise(r=>setTimeout(r,ms)), rad=Math.PI/180;
 const hav=(a,b)=>6371*rad*Math.hypot((b[0]-a[0])*Math.cos((a[1]+b[1])/2*rad),b[1]-a[1]);
@@ -127,7 +125,7 @@ function prune(coords,dests){
  }
  return o;
 }
-const COL=['#2e9e5b','#e6c229','#ef7d22','#d63a3a'],RED=['#ff9d9d','#e5383b','#8b0000'];
+const COL=['#2e9e5b','#e6c229','#ef7d22','#d63a3a'],RED=['#e5383b','#ef7d22','#f5d324'];
 const NAM=['Asfalto','Lastricato o pavé','Gravel','Sterrato, n.d. o altro'];
 const surf=t=>(/(?:^| )surface=(\S+)/.exec(t||'')||[])[1]||'';
 const terr=t=>{const s=surf(t);return /^(asphalt|paved|concrete)/.test(s)?0:/^(paving_stones|sett|cobblestone|unhewn)/.test(s)?1:/^(gravel|fine_gravel|compacted|pebblestone)/.test(s)?2:3};
@@ -192,7 +190,7 @@ function analyze(f,dests,D,U,q){
  const dist=cum[cum.length-1],sl=[],top=[];
  for(let s=0;s<=dist;s+=.01){const v=slopeAt(c,cum,s);if(v>0)sl.push({s,v})}
  for(const o of sl.sort((a,b)=>b.v-a.v)){if(top.every(t=>Math.abs(t.s-o.s)>.5))top.push(o);if(top.length==3)break}
- const max=top[0]?.v||0;top.reverse();
+ const max=top[0]?.v||0;
  const eD=Math.abs(dist-D)/D,eU=Math.abs(up-U)/U,ov=rep/dist,share=(ter[2]+ter[3])/dist;
  const mixErr=q.p==null?0:Math.abs(share-q.p);
  const miss=dests.filter(t=>!c.some(p=>hav(p,t)<1)).length;
@@ -266,7 +264,7 @@ async function initMap(){
  cursor=new maplibregl.Marker({color:'#1f9d67'});
 }
 
-$('reset').onclick=()=>chart.resetZoom();
+
 
 let last,cur=-1;
 function drawChart(r){
@@ -276,12 +274,12 @@ function drawChart(r){
  chart=new Chart($('chart'),{type:'line',data:{datasets:[{data:h.map((y,i)=>({x:r.cum[i],y})),fill:'start',pointRadius:0,borderWidth:2,segment:{borderColor:col,backgroundColor:x=>col(x)+'66'}}]},
   options:{maintainAspectRatio:false,animation:false,parsing:false,events:[],layout:{padding:{top:72}},
   scales:{x:{type:'linear',min:0,max:r.dist,title:{display:true,text:'km'}},y:{min:Math.floor((lo-span*.05)/step)*step,max:Math.ceil((hi+span*.2)/step)*step,ticks:{stepSize:step},title:{display:true,text:'m'}}},
-  plugins:{legend:{display:false},tooltip:{enabled:false},zoom:{limits:{x:{min:0,max:r.dist,minRange:1}},pan:{enabled:false,mode:'x'},zoom:{wheel:{enabled:true},pinch:{enabled:true},mode:'x'}}}},
+  plugins:{legend:{display:false},tooltip:{enabled:false}}},
   plugins:[{id:'marks',afterDatasetsDraw(ch){
    const {ctx,chartArea:a,scales:{x,y}}=ch,inside=X=>X>=a.left&&X<=a.right;
    ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px sans-serif';
    r.top.forEach((t,n)=>{const X=x.getPixelForValue(t.s),Y=y.getPixelForValue(interp(r.c,r.cum,t.s)[2])-13;if(!inside(X))return;
-    ctx.fillStyle=RED[n];ctx.beginPath();ctx.arc(X,Y,9,0,7);ctx.fill();ctx.fillStyle=n?'#fff':'#500';ctx.fillText(n+1,X,Y)});
+    ctx.fillStyle=RED[n];ctx.beginPath();ctx.arc(X,Y,9,0,7);ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle='#fff';ctx.stroke();ctx.fillStyle=n==2?'#222':'#fff';ctx.fillText(n+1,X,Y)});
    if(cur>=0){const X=x.getPixelForValue(cur);if(inside(X)){
     const p=interp(r.c,r.cum,cur),k=terr(p[3]),css=getComputedStyle(document.documentElement);
     ctx.lineWidth=1;ctx.strokeStyle=Chart.defaults.color;ctx.beginPath();ctx.moveTo(X,a.top);ctx.lineTo(X,a.bottom);ctx.stroke();
@@ -296,14 +294,37 @@ function drawChart(r){
   }}]});
  $('chart').style.touchAction='pan-y';
 }
-$('chart').onpointerdown=$('chart').onpointermove=e=>{
+const fingers=new Map();let gap=0;
+function setX(min,max){
+ if(!chart||!last)return;
+ const D=last.dist,span=Math.min(D,Math.max(1,max-min)),a=Math.max(0,Math.min(D-span,min)),o=chart.options.scales.x;
+ o.min=a;o.max=a+span;chart.update('none');
+}
+function zoomAt(clientX,k){
+ if(!chart)return;
+ const x=chart.scales.x,v=x.getValueForPixel(clientX-$('chart').getBoundingClientRect().left);
+ setX(v-(v-x.min)/k,v+(x.max-v)/k);
+}
+function scrub(e){
  if(!chart||!last)return;
  const v=chart.scales.x.getValueForPixel(e.clientX-$('chart').getBoundingClientRect().left);
  cur=Math.min(last.dist,Math.max(0,v));chart.draw();
- const p=interp(last.c,last.cum,cur);cursor.setLngLat(p.slice(0,2)).addTo(map);
+ cursor.setLngLat(interp(last.c,last.cum,cur).slice(0,2)).addTo(map);
+}
+$('chart').onpointerdown=e=>{fingers.set(e.pointerId,e);gap=0;if(fingers.size==1)scrub(e)};
+$('chart').onpointermove=e=>{
+ if(fingers.has(e.pointerId))fingers.set(e.pointerId,e);
+ if(fingers.size<2)return scrub(e);
+ const [a,b]=[...fingers.values()],d=Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);
+ if(gap>20)zoomAt((a.clientX+b.clientX)/2,Math.pow(d/gap,.7));
+ gap=d;
 };
-$('left').onclick=()=>chart.pan({x:chart.width/2});
-$('right').onclick=()=>chart.pan({x:-chart.width/2});
+$('chart').onpointerup=$('chart').onpointercancel=$('chart').onpointerleave=e=>{fingers.delete(e.pointerId);gap=0};
+$('chart').addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.clientX,Math.exp(-Math.max(-100,Math.min(100,e.deltaY))*.0015))},{passive:false});
+function panX(q){if(!chart)return;const x=chart.scales.x,d=(x.max-x.min)*q;setX(x.min+d,x.max+d)}
+$('left').onclick=()=>panX(-.5);
+$('right').onclick=()=>panX(.5);
+$('reset').onclick=()=>{if(last)setX(0,last.dist)};
 $('infoBtn').onclick=()=>$('info').showModal();
 const DESC=['Solo fondi pavimentati: evita sterrato, gravel e percorsi MTB.','Ammette sterrato. Massimo mtb:scale 0 (S0).','Sentieri e sterrato fino a mtb:scale 3 (S3).','Scegli la difficoltà massima e il rapporto asfalto/sterrato.'];
 const showMix=()=>$('mixTxt').textContent=`Asfalto/pavé ${100-$('mix').value}%, sterrato/n.d. ${$('mix').value}%`;
