@@ -10,6 +10,10 @@ body{margin:0 auto;max-width:900px;padding:16px;background:var(--bg);color:var(-
 h1,h2{margin:20px 0 8px}
 form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;align-items:start}
 .w{grid-column:1/-1}
+.ac{position:relative}.ac ul{position:absolute;z-index:20;left:0;right:0;margin:2px 0 0;padding:0;list-style:none;background:var(--card);border:1px solid var(--line);border-radius:6px}
+.ac li{padding:9px;border-bottom:1px solid var(--line);cursor:pointer}
+#map.notrk .wp,#map.notrk .maplibregl-popup{visibility:hidden}
+#hide[aria-pressed=true]{background:#bfe3cf}
 input:not([type=checkbox]),select{display:block;width:100%;box-sizing:border-box;font:inherit;padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
 button,.btn{font:600 16px Barlow,sans-serif;padding:10px 16px;border:0;border-radius:6px;background:var(--acc);color:var(--bg);text-decoration:none;cursor:pointer;display:inline-block}
 button:disabled{opacity:.5}
@@ -43,10 +47,10 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Pendenza filtrata con media mobile su 40 m.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.3</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.4</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
-<label class="w">Partenza<input id="start" required placeholder="es. Trento"></label>
-<label class="w">Destinazioni, separate da virgole<input id="dest" required placeholder="es. Vezzano, Sarche"></label>
+<div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
+<div class="w ac"><label>Destinazioni, separate da virgole<input id="dest" required autocomplete="off" placeholder="es. Vezzano, Sarche"></label><ul id="sg-dest" hidden></ul></div>
 <label>Distanza (km)<input id="km" type="number" min="5" max="250" required value="60"></label>
 <label>Dislivello positivo (m)<input id="up" type="number" min="50" required value="800"></label>
 <label>Senso<select id="dir"><option value="1">Orario</option><option value="0">Antiorario</option></select></label>
@@ -58,14 +62,15 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <p id="msg" role="status"></p>
 <div id="out" hidden>
 <p id="desc"></p><div id="stats"></div>
+<h2>Waypoint</h2><div style="overflow-x:auto"><table id="tab"></table></div>
 <h2>Terreno</h2><div id="bar"></div><ul id="leg"></ul>
 <h2>Mappa</h2>
 <div id="map"></div>
 <h2>Profilo altimetrico</h2>
-<p>Scorri col dito o col mouse per vedere il punto sulla mappa; pizzico o rotella per lo zoom.</p><p id="read"></p>
+
 <div style="position:relative;height:290px"><canvas id="chart"></canvas><div class="maplibregl-ctrl-group" id="pctl"><button type="button" id="left" aria-label="Scorri a sinistra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button><button type="button" id="right" aria-label="Scorri a destra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button><button type="button" id="reset" aria-label="Reimposta zoom"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10a5 5 0 1 0 2-4M7 2v4h4"/></svg></button></div></div>
-<p id="slopes"></p>
-<h2>Waypoint</h2><div style="overflow-x:auto"><table id="tab"></table></div>
+<div id="slopes"></div>
+
 <p><a id="gpx" class="btn" download="anello.gpx">Scarica GPX</a></p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -81,7 +86,9 @@ const say=t=>$('msg').textContent=t;
 let map,chart,marks=[],cursor;
 
 async function getJSON(u){const r=await fetch(u);if(!r.ok)throw Error((await r.text()).slice(0,150)||r.status);return r.json()}
+const picks=new Map(),norm=t=>t.trim().toLowerCase();
 async function geocode(q,near){
+ const hit=picks.get(norm(q));if(hit)return {...hit,name:q};
  const d=await getJSON('https://photon.komoot.io/api/?limit=1&q='+encodeURIComponent(q)+(near?`&lat=${near[1]}&lon=${near[0]}`:''));
  const f=d.features[0];if(!f)throw Error('Luogo non trovato: '+q);
  const p=f.properties;
@@ -244,7 +251,8 @@ async function initMap(){
  if(map)return;
  map=new maplibregl.Map({container:'map',style:'https://tiles.openfreemap.org/styles/liberty',center:[11,46],zoom:7});
  map.addControl(new maplibregl.NavigationControl());map.addControl(new maplibregl.FullscreenControl());
- map.addControl({onAdd(){const d=document.createElement('div');d.className='maplibregl-ctrl maplibregl-ctrl-group';d.innerHTML=`<button type="button" id="fit" aria-label="Adatta al percorso"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 12l2-4 2 4 2-4"/></svg></button><button type="button" id="sat" aria-label="Vista satellitare" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3l8 4-8 4-8-4zM2 11l8 4 8-4M2 14l8 4 8-4"/></svg></button>`;return d},onRemove(){}});
+ map.addControl({onAdd(){const d=document.createElement('div');d.className='maplibregl-ctrl maplibregl-ctrl-group';d.innerHTML=`<button type="button" id="fit" aria-label="Adatta al percorso"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 12l2-4 2 4 2-4"/></svg></button><button type="button" id="sat" aria-label="Vista satellitare" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3l8 4-8 4-8-4zM2 11l8 4 8-4M2 14l8 4 8-4"/></svg></button><button type="button" id="hide" aria-label="Nascondi traccia e waypoint" aria-pressed="false"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5z"/><circle cx="10" cy="10" r="2"/></svg></button>`;return d},onRemove(){}});
+ $('hide').onclick=()=>{if(!map.getLayer('trk'))return;const on=$('hide').getAttribute('aria-pressed')!='true';$('hide').setAttribute('aria-pressed',on);map.setLayoutProperty('trk','visibility',on?'none':'visible');$('map').classList.toggle('notrk',on)};
  $('sat').onclick=()=>{if(!map.getLayer('sat'))return;const on=$('sat').getAttribute('aria-pressed')!='true';$('sat').setAttribute('aria-pressed',on);map.setLayoutProperty('sat','visibility',on?'visible':'none')};
  await new Promise(r=>map.on('load',r));
  map.addSource('sat',{type:'raster',tiles:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],tileSize:256,maxzoom:19,attribution:'Immagini © Esri, Maxar, Earthstar Geographics'});
@@ -269,7 +277,16 @@ function drawChart(r){
    ctx.save();ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px sans-serif';
    r.top.forEach((t,n)=>{const X=x.getPixelForValue(t.s),Y=y.getPixelForValue(interp(r.c,r.cum,t.s)[2])-13;if(!inside(X))return;
     ctx.fillStyle=RED[n];ctx.beginPath();ctx.arc(X,Y,9,0,7);ctx.fill();ctx.fillStyle=n?'#fff':'#500';ctx.fillText(n+1,X,Y)});
-   if(cur>=0){const X=x.getPixelForValue(cur);if(inside(X)){ctx.strokeStyle=Chart.defaults.color;ctx.beginPath();ctx.moveTo(X,a.top);ctx.lineTo(X,a.bottom);ctx.stroke()}}
+   if(cur>=0){const X=x.getPixelForValue(cur);if(inside(X)){
+    const p=interp(r.c,r.cum,cur),k=terr(p[3]),css=getComputedStyle(document.documentElement);
+    ctx.lineWidth=1;ctx.strokeStyle=Chart.defaults.color;ctx.beginPath();ctx.moveTo(X,a.top);ctx.lineTo(X,a.bottom);ctx.stroke();
+    ctx.font='12px sans-serif';ctx.textAlign='left';
+    const rows=[`Quota ${Math.round(p[2])} m`,`Pendenza ${slopeAt(r.c,r.cum,cur).toFixed(1)}%`,NAM[k]];
+    const w=Math.max(...rows.map(t=>ctx.measureText(t).width))+28,L=X+8+w<=a.right?X+8:X-8-w,T=a.top+4;
+    ctx.fillStyle=css.getPropertyValue('--card');ctx.fillRect(L,T,w,54);ctx.strokeRect(L,T,w,54);
+    ctx.fillStyle=COL[k];ctx.fillRect(L+6,T+39,9,9);
+    ctx.fillStyle=Chart.defaults.color;rows.forEach((t,n)=>ctx.fillText(t,L+(n==2?20:6),T+11+n*16));
+   }}
    ctx.restore();
   }}]});
  $('chart').style.touchAction='pan-y';
@@ -279,7 +296,6 @@ $('chart').onpointerdown=$('chart').onpointermove=e=>{
  const v=chart.scales.x.getValueForPixel(e.clientX-$('chart').getBoundingClientRect().left);
  cur=Math.min(last.dist,Math.max(0,v));chart.draw();
  const p=interp(last.c,last.cum,cur);cursor.setLngLat(p.slice(0,2)).addTo(map);
- $('read').textContent=`km ${cur.toFixed(2)}, ${Math.round(p[2])} m, pendenza ${slopeAt(last.c,last.cum,cur).toFixed(1)}%, ${NAM[terr(p[3])]}`;
 };
 $('left').onclick=()=>chart.pan({x:chart.width/2});
 $('right').onclick=()=>chart.pan({x:-chart.width/2});
@@ -309,9 +325,8 @@ async function render(r,wp,places,cw){
  $('fit').onclick=fit;fit();
  $('tab').innerHTML='<tr><th>N.</th><th>Waypoint</th><th>km</th><th>Quota</th></tr>'+wp.map((w,n)=>`<tr><td>${n+1}</td><td>${esc(w.name)}</td><td>${r.cum[w.i].toFixed(1)}</td><td>${Math.round(h[w.i])} m</td></tr>`).join('');
  drawChart(r);
- $('slopes').textContent='Punti più ripidi: '+r.top.map((t,n)=>`${n+1}) ${t.v.toFixed(1)}% al km ${t.s.toFixed(1)}`).join('; ');
- $('read').textContent='';
- const tag=(p,x)=>`<${p} lat="${x[1]}" lon="${x[0]}">`;
+ $('slopes').innerHTML='<strong>Punti più ripidi</strong><ol>'+r.top.map((t,n)=>`<li><span style="color:${RED[n]}">●</span> ${t.v.toFixed(1)}% al km ${t.s.toFixed(1)}</li>`).join('')+'</ol>';
+  const tag=(p,x)=>`<${p} lat="${x[1]}" lon="${x[0]}">`;
  const gpx='<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Anello" xmlns="http://www.topografix.com/GPX/1/1">'+wp.map(w=>tag('wpt',r.c[w.i])+`<name>${esc(w.name)}</name><sym>Pin, Red</sym></wpt>`).join('')+'<trk><name>Anello</name><trkseg>'+r.c.map(p=>tag('trkpt',p)+(p[2]!=null?`<ele>${p[2]}</ele>`:'')+'</trkpt>').join('')+'</trkseg></trk></gpx>';
  $('gpx').href=URL.createObjectURL(new Blob([gpx],{type:'application/gpx+xml'}));
 }
@@ -328,6 +343,45 @@ function report(r,D,U,note,q){
  if(note)m.push(note);
  return m.join('\n');
 }
+let startCache=['',null];
+async function startPos(){
+ const q=$('start').value.trim();if(q.length<3)return null;
+ if(startCache[0]!==q)startCache=[q,(await geocode(q)).p];
+ return startCache[1];
+}
+function autocomplete(id,multi){
+ const inp=$(id),ul=$('sg-'+id);let timer,seq=0;
+ const close=()=>{ul.hidden=true};
+ function choose(o){
+  let t=o.name.replace(/,/g,' ');const old=picks.get(norm(t));
+  if(old&&hav(old.p,o.p)>1)t+=` (${o.area.replace(/,/g,'')})`;
+  picks.set(norm(t),{p:o.p,match:[o.name,o.area].filter(Boolean).join(', ')});
+  inp.value=multi?[...inp.value.split(',').slice(0,-1).map(x=>x.trim()).filter(Boolean),t].join(', ')+', ':t;
+  startCache=['',null];seq++;clearTimeout(timer);close();
+ }
+ inp.addEventListener('input',()=>{
+  clearTimeout(timer);const n=++seq;
+  timer=setTimeout(async()=>{
+   const q=(multi?inp.value.split(',').pop():inp.value).trim();if(q.length<3)return close();
+   try{
+    const near=multi?await startPos().catch(()=>null):null;
+    const d=await getJSON('https://photon.komoot.io/api/?limit=10&q='+encodeURIComponent(q)+(near?`&lat=${near[1]}&lon=${near[0]}&location_bias_scale=0.1`:''));
+    if(n!==seq)return;
+    const list=d.features.map(({geometry:g,properties:p})=>({p:g.coordinates,name:p.name||p.street,area:[...new Set([p.city||p.county,p.state,p.country])].filter(Boolean).join(', ')})).filter(o=>o.name);
+    if(near){const R=Math.max(30,(+$('km').value||60)/2);list.forEach(o=>o.km=hav(near,o.p));list.sort((a,b)=>(a.km>R)-(b.km>R))}
+    const seen=new Set();
+    ul.replaceChildren(...list.filter(o=>!seen.has(o.name+o.area)&&seen.add(o.name+o.area)).slice(0,6).map(o=>{
+     const li=document.createElement('li');
+     li.innerHTML=`<strong>${esc(o.name)}</strong><br><small>${esc(o.area)}${near?`, a ${Math.round(o.km)} km dalla partenza`:''}</small>`;
+     li.onmousedown=e=>e.preventDefault();li.onclick=()=>choose(o);return li}));
+    ul.hidden=!ul.children.length;
+   }catch{close()}
+  },350);
+ });
+ inp.addEventListener('blur',()=>setTimeout(close,250));
+ inp.addEventListener('keydown',e=>{if(e.key=='Escape'||e.key=='Enter'){seq++;clearTimeout(timer);close()}});
+}
+autocomplete('start',false);autocomplete('dest',true);
 $('f').onsubmit=async e=>{
  e.preventDefault();$('go').disabled=true;$('out').hidden=true;
  try{
