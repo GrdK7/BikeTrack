@@ -1,6 +1,9 @@
 <!doctype html>
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bike Track</title>
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-title" content="Bike Track">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
 <style>
@@ -22,6 +25,7 @@ input[type=range]:not([hidden]){padding:0;border:0;background:none}
 [hidden]{display:none!important}
 #pctl{position:absolute;top:0;right:0;display:flex}#pctl button+button{border-top:0;border-left:1px solid #ddd}
 #sat[aria-pressed=true]{background:#bfe3cf}
+summary{font-size:1.5em;font-weight:600;margin:20px 0 8px;cursor:pointer}
 header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
 #msg{white-space:pre-line}
 #bar{display:flex;height:22px;border-radius:6px;overflow:hidden}
@@ -47,7 +51,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Pendenza filtrata con media mobile su 40 m.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.5</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.6</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <div class="w ac"><label>Destinazioni, separate da virgole<input id="dest" required autocomplete="off" placeholder="es. Vezzano, Sarche"></label><ul id="sg-dest" hidden></ul></div>
@@ -62,7 +66,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <p id="msg" role="status"></p>
 <div id="out" hidden>
 <p id="desc"></p><div id="stats"></div>
-<h2>Waypoint</h2><div style="overflow-x:auto"><table id="tab"></table></div>
+<details><summary>Waypoint</summary><div style="overflow-x:auto"><table id="tab"></table></div></details>
 <h2>Terreno</h2><div id="bar"></div><ul id="leg"></ul>
 <h2>Mappa</h2>
 <div id="map"></div>
