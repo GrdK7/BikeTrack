@@ -52,7 +52,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Salite: almeno 500 m al 3% medio. Punteggio = metri × pendenza %. HC oltre 80.000, 1 oltre 64.000, 2 oltre 32.000, 3 oltre 16.000, 4 oltre 8.000 (soglie dei manuali Garmin); 5 da 1.500 a 8.000. Brevi discese o tratti piani possono far parte della salita.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.9</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.10</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <div class="w ac"><label>Destinazioni, separate da virgole<input id="dest" required autocomplete="off" placeholder="es. Vezzano, Sarche"></label><ul id="sg-dest" hidden></ul></div>
@@ -73,7 +73,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <div id="map"></div>
 <h2>Profilo altimetrico</h2>
 
-<div style="position:relative;height:306px"><canvas id="chart"></canvas><div class="maplibregl-ctrl-group" id="pctl"><button type="button" id="left" aria-label="Scorri a sinistra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button><button type="button" id="right" aria-label="Scorri a destra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button><button type="button" id="reset" aria-label="Adatta al percorso"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 12l2-4 2 4 2-4"/></svg></button></div></div>
+<div style="position:relative;height:342px"><canvas id="chart"></canvas><div class="maplibregl-ctrl-group" id="pctl"><button type="button" id="left" aria-label="Scorri a sinistra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button><button type="button" id="right" aria-label="Scorri a destra"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button><button type="button" id="reset" aria-label="Adatta al percorso"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="#333" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4M7 12l2-4 2 4 2-4"/></svg></button></div></div>
 <div id="slopes"></div>
 
 <p><a id="gpx" class="btn" download="anello.gpx">Scarica GPX</a></p>
@@ -292,7 +292,7 @@ function drawChart(r){
  chart?.destroy();Chart.defaults.color=getComputedStyle(document.body).color;
  chart=new Chart($('chart'),{type:'line',data:{datasets:[{data:h.map((y,i)=>({x:r.cum[i],y})),fill:'start',pointRadius:0,borderWidth:2,segment:{borderColor:col,backgroundColor:x=>col(x)+'66'}}]},
   options:{maintainAspectRatio:false,animation:false,parsing:false,events:[],layout:{padding:{top:72}},
-  scales:{x:{type:'linear',min:0,max:r.dist,title:{display:true,text:'km'}},y:{min:Math.floor((lo-span*.25)/step)*step,max:Math.ceil((hi+span*.08)/step)*step,ticks:{stepSize:step},title:{display:true,text:'m'}}},
+  scales:{x:{type:'linear',min:0,max:r.dist,border:{display:false},grid:{drawTicks:false},ticks:{padding:46},afterFit:q=>{q.height=86},title:{display:true,text:'km'}},y:{min:Math.floor((lo-span*.05)/step)*step,max:Math.ceil((hi+span*.08)/step)*step,ticks:{stepSize:step},title:{display:true,text:'m'}}},
   plugins:{legend:{display:false},tooltip:{enabled:false}}},
   plugins:[{id:'marks',afterDatasetsDraw(ch){
    const {ctx,chartArea:a,scales:{x,y}}=ch,inside=X=>X>=a.left&&X<=a.right;
@@ -300,10 +300,12 @@ function drawChart(r){
    const end=[-99,-99];
    r.climbs.forEach(m=>{
     const x1=Math.max(a.left,x.getPixelForValue(m.from)),x2=Math.min(a.right,x.getPixelForValue(m.to));if(x2<=x1)return;
-    const X=(x1+x2)/2,w=m.cat.length*8+8,row=X-w/2>end[0]?0:1,Y=a.bottom-19-row*17;end[row]=X+w/2;
-    ctx.fillStyle=CAT[m.cat];ctx.fillRect(x1,a.bottom-7,x2-x1,4);ctx.fillRect(x1,a.bottom-10,1.5,10);ctx.fillRect(x2-1.5,a.bottom-10,1.5,10);
-    ctx.fillRect(X-w/2,Y-8,w,16);ctx.fillStyle=m.cat=='3'?'#222':'#fff';ctx.fillText(m.cat,X,Y);
+    const X=(x1+x2)/2,w=m.cat.length*8+8,row=X-w/2>end[0]?0:1,Y=a.bottom+19+row*16;end[row]=X+w/2;
+    ctx.fillStyle=CAT[m.cat];ctx.fillRect(x1,a.bottom+4,x2-x1,4);ctx.fillRect(x1,a.bottom+1,1.5,10);ctx.fillRect(x2-1.5,a.bottom+1,1.5,10);
+    ctx.fillRect(X-w/2,Y-7,w,14);ctx.fillStyle=m.cat=='3'?'#222':'#fff';ctx.fillText(m.cat,X,Y);
    });
+   // asse delle ascisse, sotto la fascia delle salite
+   ctx.globalAlpha=.4;ctx.strokeStyle=Chart.defaults.color;ctx.beginPath();ctx.moveTo(a.left,a.bottom+44);ctx.lineTo(a.right,a.bottom+44);ctx.stroke();ctx.globalAlpha=1;
    if(cur>=0){const X=x.getPixelForValue(cur);if(inside(X)){
     const p=interp(r.c,r.cum,cur),k=terr(p[3]),css=getComputedStyle(document.documentElement);
     ctx.lineWidth=1;ctx.strokeStyle=Chart.defaults.color;ctx.beginPath();ctx.moveTo(X,a.top);ctx.lineTo(X,a.bottom);ctx.stroke();
