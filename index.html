@@ -38,6 +38,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <header><h1>Bike Track</h1><div><label><input type="checkbox" id="theme"> Tema scuro</label> <button type="button" id="infoBtn">Info</button></div></header>
 <dialog id="info"><h2>Come viene creato il percorso</h2><ul>
 <li>Anello con destinazioni in ordine geografico, in senso orario o antiorario, con punti guida per raggiungere la distanza.</li>
+<li>Forma: “Stretto” usa strade vicine per andata e ritorno, penalizzando quelle già percorse; “Ampio” allarga il giro; “Automatica” confronta entrambi.</li>
 <li>Rimuove avanti-indietro e piccoli cappi fino a 6 km, salvo quelli che servono una destinazione.</li>
 <li>Tolleranza ±10%. Pesi: distanza 40%, dislivello 30%, percentuale asfalto/sterrato 30%.</li>
 <li>Strada (senza cursore): il vincolo sul fondo viene prima di dislivello e distanza.</li>
@@ -52,13 +53,14 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Salite: almeno 500 m al 3% medio. Punteggio = metri × pendenza %. HC oltre 80.000, 1 oltre 64.000, 2 oltre 32.000, 3 oltre 16.000, 4 oltre 8.000 (soglie dei manuali Garmin); 5 da 1.500 a 8.000. Brevi discese o tratti piani possono far parte della salita.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.11</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.12</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <div class="w ac"><label>Destinazioni, separate da virgole<input id="dest" required autocomplete="off" placeholder="es. Vezzano, Sarche"></label><ul id="sg-dest" hidden></ul></div>
 <label>Distanza (km)<input id="km" type="number" min="5" max="250" required value="60"></label>
 <label>Dislivello positivo (m)<input id="up" type="number" min="50" required value="500"></label>
 <label>Senso<select id="dir"><option value="1">Orario</option><option value="0">Antiorario</option></select></label>
+<label>Forma dell’anello<select id="shape"><option value="auto">Automatica</option><option value="tight">Stretto</option><option value="wide">Ampio</option></select></label>
 <label>Tipo di bici<select id="prof_"><option value="0">Strada</option><option value="1">Gravel</option><option value="2">MTB</option><option value="3">Personalizzato</option></select><small id="pdesc"></small></label>
 <label id="mmaxBox" hidden>mtb:scale massimo ammesso<select id="mmax"><option value="0">0 (S0)</option><option value="1">1 (S1)</option><option value="2" selected>2 (S2)</option><option value="3">3 (S3)</option><option value="4">4 (S4)</option><option value="5">5 (S5)</option><option value="6">6</option></select></label>
 <label id="mixBox" class="w" hidden>Fondo desiderato<input type="range" id="mix" min="0" max="100" step="5"><span style="display:flex;justify-content:space-between"><small>100% asfalto</small><small>100% sterrato</small></span><small id="mixTxt"></small></label>
@@ -223,9 +225,58 @@ async function search(start,dests,D,U,cw,profile,q){
    }
   }
  }
- await run(D,tries);
+ // anello stretto: una tratta alla volta, penalizzando le strade già usate dalle altre
+ async function tight(){
+  const stops=g.filter((_,i)=>i%2==0),c=Math.cos(start[1]*rad),txt=p=>p[0].toFixed(5)+','+p[1].toFixed(5);
+  const side=(A,B,o)=>[(A[0]+B[0])/2+(cw?-1:1)*o*(B[1]-A[1])*1.1057/(1.1132*c),(A[1]+B[1])/2-(cw?-1:1)*o*(B[0]-A[0])*1.1132*c/1.1057];
+  const nogos=(used,A,B)=>{
+   let len=0;for(let i=1;i<used.length;i++)len+=hav(used[i-1],used[i]);
+   const step=Math.max(.5,len/100),out=[];let done=0,next=step;
+   for(let i=1;i<used.length;i++){const a=used[i-1],b=used[i],d=hav(a,b);
+    while(d&&done+d>=next){const t=(next-done)/d,p=[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];next+=step;if(hav(p,A)>.7&&hav(p,B)>.7)out.push(txt(p)+',200,5')}
+    done+=d}
+   return out.join('|');
+  };
+  let tb,count=0;
+  async function attempt(rev,o1,o2,ext){
+   const legs=stops.slice(1).map((b,i)=>[stops[i],b,i?o2:o1]);
+   if(ext){ // sposta il punto di ritorno oltre la destinazione più lontana
+    const far=stops.reduce((m,p)=>hav(start,p)>hav(start,m)?p:m),d=hav(start,far),i=legs.findIndex(l=>l[0]===far),X=[far[0]+(far[0]-start[0])*ext/d,far[1]+(far[1]-start[1])*ext/d];
+    legs.splice(i,1,[far,X,0],[X,legs[i][1],legs[i][2]]);
+   }
+   const order=[...legs.keys()],res=[],used=[];if(rev)order.reverse();
+   say(`Cerco un anello stretto: variante ${++count}…`);
+   try{
+    for(const i of order){
+     const [A,B,o]=legs[i],ng=nogos(used,A,B);await sleep(500);
+     res[i]=(await getJSON(`https://brouter.de/brouter?lonlats=${(o?[A,side(A,B,o),B]:[A,B]).map(txt).join('|')}&profile=${profile}&alternativeidx=0&format=geojson${ng?'&nogos='+ng:''}`)).features[0];
+     used.push(...res[i].geometry.coordinates);
+    }
+    const r=analyze({geometry:{coordinates:res.flatMap((x,i)=>x.geometry.coordinates.slice(i?1:0))},properties:{messages:[res[0].properties.messages[0],...res.flatMap(x=>x.properties.messages.slice(1))]}},dests,D,U,q);
+    const area=r.c.reduce((a,p,i)=>{const n=r.c[(i+1)%r.c.length];return a+p[0]*n[1]-n[0]*p[1]},0);
+    if((area<0)!==cw){r.score+=3;r.ok=false} // senso di marcia diverso da quello richiesto
+    if(r.eU<=.1&&r.wrong<=.2&&!r.miss&&!(hint<r.dist))hint=r.dist;
+    if(!tb||r.score<tb.r.score)tb={r,rev,o1,o2};
+    if(!best||r.score<best.score)best=r;
+    return r;
+   }catch(e){err=e}
+  }
+  for(const [o1,o2] of [[.07,.07],[0,0],[.2,.03],[.03,.2]])for(const rev of [false,true]){
+   if((await attempt(rev,o1,o2,0))?.ok)return;
+  }
+  if(tb&&tb.r.dist<D*.9){
+   let ext=(D-tb.r.dist)/2.6;
+   for(let i=0;i<3;i++){
+    const r=await attempt(tb.rev,tb.o1,tb.o2,ext);
+    if(r?.ok)return;
+    ext*=r&&r.dist>D?.6:1.5;
+   }
+  }
+ }
+ if(q.shape!='tight')await run(D,tries);
+ if(q.shape!='wide')await tight();
  if(!best)throw err;
- if(!best.ok&&best.eU>.1&&best.up<U)await run(Math.min(250,D*Math.min(2,Math.max(1.15,U/best.up))),tries.slice(0,3));
+ if(q.shape!='tight'&&!best.ok&&best.eU>.1&&best.up<U)await run(Math.min(250,D*Math.min(2,Math.max(1.15,U/best.up))),tries.slice(0,3));
  best.hint=hint;return best;
 }
 async function waypoints(r,places){
@@ -458,7 +509,7 @@ $('f').onsubmit=async e=>{
   for(const q of $('dest').value.split(',').map(x=>x.trim()).filter(Boolean))places.push(await geocode(q,places[0].p));
   if(places.length<2)throw Error('Inserisci almeno una destinazione.');
   const cw=$('dir').value=='1',D=+$('km').value,U=+$('up').value,type=+$('prof_').value;
-  const q={max:[-1,0,3,+$('mmax').value][type],p:type?+$('mix').value/100:null,gravel:type==1};
+  const q={max:[-1,0,3,+$('mmax').value][type],p:type?+$('mix').value/100:null,gravel:type==1,shape:$('shape').value};
   const go=p=>search(places[0].p,places.slice(1).map(d=>d.p),D,U,cw,p,q);
   let r,note='';
   try{r=await go(await upload(type,q))}
