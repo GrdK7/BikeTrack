@@ -26,6 +26,7 @@ input[type=range]:not([hidden]){padding:0;border:0;background:none}
 #pctl{position:absolute;top:0;right:0;display:flex}#pctl button+button{border-top:0;border-left:1px solid #ddd}
 #sat[aria-pressed=true]{background:#bfe3cf}
 summary{font-size:1.5em;font-weight:600;margin:20px 0 8px;cursor:pointer}
+#nav{display:flex;align-items:center;justify-content:space-between;margin:8px 0;font-size:1.3em}#nav button{width:56px;height:40px;padding:0}
 header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
 #msg{white-space:pre-line}
 #bar{display:flex;height:22px;border-radius:6px;overflow:hidden}
@@ -38,7 +39,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <header><h1>Bike Track</h1><div><label><input type="checkbox" id="theme"> Tema scuro</label> <button type="button" id="infoBtn">Info</button></div></header>
 <dialog id="info"><h2>Come viene creato il percorso</h2><ul>
 <li>Anello con destinazioni in ordine geografico, in senso orario o antiorario, con punti guida per raggiungere la distanza.</li>
-<li>Forma: “Stretto” usa strade vicine per andata e ritorno, penalizzando quelle già percorse; “Ampio” allarga il giro; “Automatica” confronta entrambi.</li>
+<li>Calcola fino a 6 varianti (anelli stretti, con andata e ritorno su strade vicine, e anelli ampi), più fino a 3 di adeguamento. Propone i 3 percorsi migliori.</li>
 <li>Rimuove avanti-indietro e piccoli cappi fino a 6 km, salvo quelli che servono una destinazione.</li>
 <li>Tolleranza ±10%. Pesi: distanza 40%, dislivello 30%, percentuale asfalto/sterrato 30%.</li>
 <li>Strada (senza cursore): il vincolo sul fondo viene prima di dislivello e distanza.</li>
@@ -53,14 +54,13 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Salite: almeno 500 m al 3% medio. Punteggio = metri × pendenza %. HC oltre 80.000, 1 oltre 64.000, 2 oltre 32.000, 3 oltre 16.000, 4 oltre 8.000 (soglie dei manuali Garmin); 5 da 1.500 a 8.000. Brevi discese o tratti piani possono far parte della salita.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.12</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.13</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <div class="w ac"><label>Destinazioni, separate da virgole<input id="dest" required autocomplete="off" placeholder="es. Vezzano, Sarche"></label><ul id="sg-dest" hidden></ul></div>
 <label>Distanza (km)<input id="km" type="number" min="5" max="250" required value="60"></label>
 <label>Dislivello positivo (m)<input id="up" type="number" min="50" required value="500"></label>
 <label>Senso<select id="dir"><option value="1">Orario</option><option value="0">Antiorario</option></select></label>
-<label>Forma dell’anello<select id="shape"><option value="auto">Automatica</option><option value="tight">Stretto</option><option value="wide">Ampio</option></select></label>
 <label>Tipo di bici<select id="prof_"><option value="0">Strada</option><option value="1">Gravel</option><option value="2">MTB</option><option value="3">Personalizzato</option></select><small id="pdesc"></small></label>
 <label id="mmaxBox" hidden>mtb:scale massimo ammesso<select id="mmax"><option value="0">0 (S0)</option><option value="1">1 (S1)</option><option value="2" selected>2 (S2)</option><option value="3">3 (S3)</option><option value="4">4 (S4)</option><option value="5">5 (S5)</option><option value="6">6</option></select></label>
 <label id="mixBox" class="w" hidden>Fondo desiderato<input type="range" id="mix" min="0" max="100" step="5"><span style="display:flex;justify-content:space-between"><small>100% asfalto</small><small>100% sterrato</small></span><small id="mixTxt"></small></label>
@@ -68,6 +68,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 </form>
 <p id="msg" role="status"></p>
 <div id="out" hidden>
+<div id="nav"><button type="button" id="prev" aria-label="Percorso precedente"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l-6 6 6 6"/></svg></button><strong id="rname"></strong><button type="button" id="next" aria-label="Percorso successivo"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4l6 6-6 6"/></svg></button></div>
 <p id="desc"></p><div id="stats"></div>
 <details><summary>Waypoint</summary><div style="overflow-x:auto"><table id="tab"></table></div></details>
 <h2>Terreno</h2><div id="bar"></div><ul id="leg"></ul>
@@ -203,85 +204,74 @@ function analyze(f,dests,D,U,q){
   score:miss*1000+wrong*100+4*eD+3*eU+3*mixErr+6*ov,ok:eD<=.1&&eU<=.1&&ov<=.08&&!miss&&wrong<=.2&&mixErr<=.1};
 }
 async function search(start,dests,D,U,cw,profile,q){
- let best,err,hint,fails=0;const n=dests.length+1;
- const g=guide(start,dests,0,0,cw),per=g.slice(1).reduce((a,p,i)=>a+hav(g[i],p),0);
- const tries=[...Array(Math.min(n,4)+1).keys()].map(v=>[v,0]).concat([[0,1]]);
- async function run(T,list){
-  const k0=Math.sqrt(Math.max((T/1.3/per)**2-1,0))/2;
-  for(const [t,[v,alt]] of list.entries()){
-   let lo=n<3?.05:-.3,hi=Math.max(2,k0*2.5),k=Math.max(k0,.2);
-   for(let it=0;it<4;it++){
-    say(`${T>D?'Allungo il giro per il dislivello':'Cerco il percorso'}: variante ${t+1} di ${list.length}, tentativo ${it+1}…`);
-    await sleep(500);
-    try{
-     const pts=guide(start,dests,k,v,cw).map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join('|');
-     const r=analyze((await getJSON(`https://brouter.de/brouter?lonlats=${pts}&profile=${profile}&alternativeidx=${alt}&format=geojson`)).features[0],dests,D,U,q);
-     if(!best||r.score<best.score)best=r;
-     if(r.eU<=.1&&r.wrong<=.2&&!r.miss&&!(hint<r.dist))hint=r.dist;
-     if(r.ok||(T>D&&r.eU<=.1&&r.wrong<=.2&&!r.miss))return;
-     const off=(r.dist-T)/T;if(Math.abs(off)<=.08)break;
-     off>0?hi=k:lo=k;k=(lo+hi)/2;
-    }catch(e){err=e;if(!best&&++fails>=3)throw e;k=(k+lo)/2}
-   }
-  }
+ const found=[];let err,hint,fails=0;
+ const n=dests.length+1,g=guide(start,dests,0,0,cw),per=g.slice(1).reduce((a,p,i)=>a+hav(g[i],p),0);
+ const stops=g.filter((_,i)=>i%2==0),c=Math.cos(start[1]*rad),txt=p=>p[0].toFixed(5)+','+p[1].toFixed(5);
+ const side=(A,B,o)=>[(A[0]+B[0])/2+(cw?-1:1)*o*(B[1]-A[1])*1.1057/(1.1132*c),(A[1]+B[1])/2-(cw?-1:1)*o*(B[0]-A[0])*1.1132*c/1.1057];
+ const nogos=(used,A,B)=>{
+  let len=0;for(let i=1;i<used.length;i++)len+=hav(used[i-1],used[i]);
+  const step=Math.max(.5,len/100),out=[];let done=0,next=step;
+  for(let i=1;i<used.length;i++){const a=used[i-1],b=used[i],d=hav(a,b);
+   while(d&&done+d>=next){const t=(next-done)/d,p=[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];next+=step;if(hav(p,A)>.7&&hav(p,B)>.7)out.push(txt(p)+',200,5')}
+   done+=d}
+  return out.join('|');
+ };
+ const get=async(pts,ng)=>{await sleep(500);return (await getJSON(`https://brouter.de/brouter?lonlats=${pts.map(txt).join('|')}&profile=${profile}&alternativeidx=0&format=geojson${ng?'&nogos='+ng:''}`)).features[0]};
+ function keep(r){ // registra il percorso scartando i doppioni
+  if(r.eU<=.1&&r.wrong<=.2&&!r.miss&&!(hint<r.dist))hint=r.dist;
+  const set=new Set(r.c.map(key)),i=found.findIndex(o=>Math.abs(o.dist-r.dist)<.05*r.dist&&o.c.filter(p=>set.has(key(p))).length>.9*o.c.length);
+  if(i<0)found.push(r);else if(r.score<found[i].score)found[i]=r;
+  found.sort((a,b)=>a.score-b.score);return r;
  }
- // anello stretto: una tratta alla volta, penalizzando le strade già usate dalle altre
- async function tight(){
-  const stops=g.filter((_,i)=>i%2==0),c=Math.cos(start[1]*rad),txt=p=>p[0].toFixed(5)+','+p[1].toFixed(5);
-  const side=(A,B,o)=>[(A[0]+B[0])/2+(cw?-1:1)*o*(B[1]-A[1])*1.1057/(1.1132*c),(A[1]+B[1])/2-(cw?-1:1)*o*(B[0]-A[0])*1.1132*c/1.1057];
-  const nogos=(used,A,B)=>{
-   let len=0;for(let i=1;i<used.length;i++)len+=hav(used[i-1],used[i]);
-   const step=Math.max(.5,len/100),out=[];let done=0,next=step;
-   for(let i=1;i<used.length;i++){const a=used[i-1],b=used[i],d=hav(a,b);
-    while(d&&done+d>=next){const t=(next-done)/d,p=[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])];next+=step;if(hav(p,A)>.7&&hav(p,B)>.7)out.push(txt(p)+',200,5')}
-    done+=d}
-   return out.join('|');
-  };
-  let tb,count=0;
-  async function attempt(rev,o1,o2,ext){
-   const legs=stops.slice(1).map((b,i)=>[stops[i],b,i?o2:o1]);
-   if(ext){ // sposta il punto di ritorno oltre la destinazione più lontana
-    const far=stops.reduce((m,p)=>hav(start,p)>hav(start,m)?p:m),d=hav(start,far),i=legs.findIndex(l=>l[0]===far),X=[far[0]+(far[0]-start[0])*ext/d,far[1]+(far[1]-start[1])*ext/d];
-    legs.splice(i,1,[far,X,0],[X,legs[i][1],legs[i][2]]);
-   }
-   const order=[...legs.keys()],res=[],used=[];if(rev)order.reverse();
-   say(`Cerco un anello stretto: variante ${++count}…`);
+ async function tight(rev,o1,o2,ext){
+  const legs=stops.slice(1).map((b,i)=>[stops[i],b,i?o2:o1]);
+  if(ext){ // sposta il punto di ritorno oltre la destinazione più lontana
+   const far=stops.reduce((m,p)=>hav(start,p)>hav(start,m)?p:m),d=hav(start,far),i=legs.findIndex(l=>l[0]===far),X=[far[0]+(far[0]-start[0])*ext/d,far[1]+(far[1]-start[1])*ext/d];
+   legs.splice(i,1,[far,X,0],[X,legs[i][1],legs[i][2]]);
+  }
+  const order=[...legs.keys()],res=[],used=[];if(rev)order.reverse();
+  for(const i of order){const [A,B,o]=legs[i];res[i]=await get(o?[A,side(A,B,o),B]:[A,B],nogos(used,A,B));used.push(...res[i].geometry.coordinates)}
+  const r=analyze({geometry:{coordinates:res.flatMap((x,i)=>x.geometry.coordinates.slice(i?1:0))},properties:{messages:[res[0].properties.messages[0],...res.flatMap(x=>x.properties.messages.slice(1))]}},dests,D,U,q);
+  const area=r.c.reduce((a,p,i)=>{const m=r.c[(i+1)%r.c.length];return a+p[0]*m[1]-m[0]*p[1]},0);
+  if((area<0)!==cw){r.score+=3;r.ok=false}
+  r.tight=[rev,o1,o2];return keep(r);
+ }
+ async function wide(T,v){
+  const k0=Math.sqrt(Math.max((T/1.3/per)**2-1,0))/2;
+  let lo=n<3?.05:-.3,hi=Math.max(2,k0*2.5),k=Math.max(k0,.2),done=0,last;
+  for(let it=0;it<4;it++){
    try{
-    for(const i of order){
-     const [A,B,o]=legs[i],ng=nogos(used,A,B);await sleep(500);
-     res[i]=(await getJSON(`https://brouter.de/brouter?lonlats=${(o?[A,side(A,B,o),B]:[A,B]).map(txt).join('|')}&profile=${profile}&alternativeidx=0&format=geojson${ng?'&nogos='+ng:''}`)).features[0];
-     used.push(...res[i].geometry.coordinates);
-    }
-    const r=analyze({geometry:{coordinates:res.flatMap((x,i)=>x.geometry.coordinates.slice(i?1:0))},properties:{messages:[res[0].properties.messages[0],...res.flatMap(x=>x.properties.messages.slice(1))]}},dests,D,U,q);
-    const area=r.c.reduce((a,p,i)=>{const n=r.c[(i+1)%r.c.length];return a+p[0]*n[1]-n[0]*p[1]},0);
-    if((area<0)!==cw){r.score+=3;r.ok=false} // senso di marcia diverso da quello richiesto
-    if(r.eU<=.1&&r.wrong<=.2&&!r.miss&&!(hint<r.dist))hint=r.dist;
-    if(!tb||r.score<tb.r.score)tb={r,rev,o1,o2};
-    if(!best||r.score<best.score)best=r;
-    return r;
+    const r=keep(analyze(await get(guide(start,dests,k,v,cw)),dests,D,U,q));done++;
+    const off=(r.dist-T)/T;if(r.ok||Math.abs(off)<=.08)break;
+    off>0?hi=k:lo=k;k=(lo+hi)/2;
+   }catch(e){last=e;k=(k+lo)/2}
+  }
+  if(!done)throw last;
+ }
+ const plan=[()=>tight(false,.07,.07),()=>tight(true,.07,.07),()=>tight(false,.2,.03),()=>tight(true,.03,.2),()=>wide(D,0),()=>wide(D,1)];
+ for(const [i,variant] of plan.entries()){
+  say(`Calcolo variante ${i+1} di ${plan.length}…`);
+  try{await variant()}catch(e){err=e;if(!found.length&&++fails>=3)throw e}
+  if(found.filter(r=>r.ok).length>=3)break;
+ }
+ if(!found.length)throw err;
+ const b=found[0],low=b.eU>.1&&b.up<U;
+ if(!b.ok&&(b.dist<D*.9||low)){
+  say('Adeguo le varianti per raggiungere gli obiettivi indicati…');
+  const T=low?Math.min(250,D*Math.min(2,Math.max(1.15,U/b.up))):D;
+  let ext=Math.max(1,(T-b.dist)/2.6);
+  for(let i=0;i<3&&!found[0].ok;i++){
+   try{
+    if(b.tight){const r=await tight(...b.tight,ext);ext*=r.dist>T?.6:1.5}
+    else await wide(T,i);
    }catch(e){err=e}
   }
-  for(const [o1,o2] of [[.07,.07],[0,0],[.2,.03],[.03,.2]])for(const rev of [false,true]){
-   if((await attempt(rev,o1,o2,0))?.ok)return;
-  }
-  if(tb&&tb.r.dist<D*.9){
-   let ext=(D-tb.r.dist)/2.6;
-   for(let i=0;i<3;i++){
-    const r=await attempt(tb.rev,tb.o1,tb.o2,ext);
-    if(r?.ok)return;
-    ext*=r&&r.dist>D?.6:1.5;
-   }
-  }
  }
- if(q.shape!='tight')await run(D,tries);
- if(q.shape!='wide')await tight();
- if(!best)throw err;
- if(q.shape!='tight'&&!best.ok&&best.eU>.1&&best.up<U)await run(Math.min(250,D*Math.min(2,Math.max(1.15,U/best.up))),tries.slice(0,3));
- best.hint=hint;return best;
+ const top=found.slice(0,3);top.forEach(r=>r.hint=hint);return top;
 }
 async function waypoints(r,places){
  const near=p=>r.c.reduce((b,q,i)=>hav(q,p)<hav(r.c[b],p)?i:b,0);
- const A=[{i:0,name:'Partenza: '+places[0].name},...places.slice(1).map(d=>({i:near(d.p),name:d.name})).sort((a,b)=>a.i-b.i),{i:r.c.length-1,name:'Arrivo: '+places[0].name}];
+ const A=[{i:0,name:'Partenza: '+places[0].name},...places.slice(1).map(d=>({i:near(d.p),name:d.name,dest:1})).sort((a,b)=>a.i-b.i),{i:r.c.length-1,name:'Arrivo: '+places[0].name}];
  const out=[A[0]];
  for(let a=1;a<A.length;a++){
   const s0=r.cum[A[a-1].i], gap=r.cum[A[a].i]-s0;
@@ -292,7 +282,7 @@ async function waypoints(r,places){
  say('Assegno i nomi ai waypoint…');
  for(const w of out)if(!w.name){
   const q=r.c[w.i];
-  try{const p=(await getJSON(`https://photon.komoot.io/reverse?lon=${q[0]}&lat=${q[1]}`)).features[0].properties;w.name=[p.name||p.street,p.city||p.county].filter(Boolean).join(', ')}catch{}
+  try{const p=(await getJSON(`https://photon.komoot.io/reverse?lon=${q[0]}&lat=${q[1]}`)).features[0].properties;w.name=p.osm_key=='place'?p.name:p.district||p.city||p.locality||p.county||p.name}catch{}
   w.name=w.name||'Punto di passaggio';
  }
  return out;
@@ -428,7 +418,7 @@ $('theme').onchange=e=>{const t=e.target.checked?'dark':'light';try{localStorage
 async function render(r,wp,places,cw){
  last=r;cur=-1;$('out').hidden=false;await initMap();map.resize();cursor.remove();
  const ll=p=>p.slice(0,2), h=r.c.map(p=>p[2]||0), [cy,main]=mix(r.f);
- const via=wp.filter(w=>places.slice(1).some(d=>d.name==w.name)).map(w=>w.name);
+ const via=wp.filter(w=>w.dest).map(w=>w.name);
  $('desc').textContent=`Anello in senso ${cw?'orario':'antiorario'} da ${places[0].name} passando per ${via.join(', ')}. Circa ${cy}% su ciclabili o itinerari ciclistici, ${main}% su strade principali. Quote tra ${Math.round(Math.min(...h))} e ${Math.round(Math.max(...h))} m. Tratti ripercorsi: ${Math.round(r.ov*100)}%. Luoghi riconosciuti: ${places.map(p=>p.match).join('; ')}.`;
  $('stats').innerHTML=`<div>Distanza<b>${r.dist.toFixed(1)} km</b></div><div>Dislivello positivo<b>${Math.round(r.up)} m</b></div><div>Pendenza massima (stima)<b>${r.max.toFixed(1)}%</b></div>`;
  $('bar').innerHTML=r.ter.map((k,i)=>`<i style="width:${k/r.dist*100}%;background:${COL[i]}"></i>`).join('');
@@ -449,8 +439,8 @@ async function render(r,wp,places,cw){
  const gpx='<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Anello" xmlns="http://www.topografix.com/GPX/1/1">'+wp.map(w=>tag('wpt',r.c[w.i])+`<name>${esc(w.name)}</name><sym>Pin, Red</sym></wpt>`).join('')+'<trk><name>'+esc(title)+'</name><trkseg>'+r.c.map(p=>tag('trkpt',p)+(p[2]!=null?`<ele>${p[2]}</ele>`:'')+'</trkpt>').join('')+'</trkseg></trk></gpx>';
  $('gpx').href=URL.createObjectURL(new Blob([gpx],{type:'application/gpx+xml'}));
 }
-function report(r,D,U,note,q){
- const m=[r.ok?'Percorso entro le tolleranze.':'Nessun anello rispetta tutti i vincoli: questo è il migliore trovato.'];
+function report(r,D,U,note,q,i){
+ const m=[r.ok?'Percorso entro le tolleranze.':i?'Questo percorso non rispetta tutti i vincoli.':'Nessun anello rispetta tutti i vincoli: questo è il migliore trovato.'];
  if(r.eU<=.1&&r.dist>D*1.1)m.push(`Per raggiungere il dislivello, porta la distanza target a circa ${Math.round(r.dist)} km (+${Math.round(r.dist-D)} km).`);
  else if(r.eU>.1&&r.up<U){const need=Math.round(r.hint||Math.max(r.dist,D)*U/Math.max(r.up,1));m.push(`Dislivello non raggiunto (${Math.round(r.up)} m su ${U}). `+(need>D*1.1?`Per raggiungerlo porta la distanza target a circa ${need} km (+${Math.round(need-D)} km)${r.hint?'':', stima indicativa'}.`:'Un anello con quel dislivello penalizzerebbe di più gli altri vincoli.'))}
  else if(r.eU>.1)m.push(`Il dislivello supera il target (${Math.round(r.up)} m).`);
@@ -501,6 +491,19 @@ function autocomplete(id,multi){
  inp.addEventListener('keydown',e=>{if(e.key=='Escape'||e.key=='Enter'){seq++;clearTimeout(timer);close()}});
 }
 autocomplete('start',false);autocomplete('dest',true);
+let view,shown=0,busy=false;
+async function show(i){
+ if(busy||!view.routes[i])return;busy=true;shown=i;
+ const {routes,places,cw,D,U,q,note}=view,r=routes[i];
+ $('rname').textContent=`Percorso ${i+1}`;$('prev').disabled=$('next').disabled=true;
+ try{
+  r.wp??=await waypoints(r,places);
+  await render(r,r.wp,places,cw);
+  say(report(r,D,U,note,q,i)+(routes.length<3?`\nPercorsi diversi trovati: ${routes.length}.`:''));
+ }finally{busy=false;$('prev').disabled=i==0;$('next').disabled=i==routes.length-1}
+}
+$('prev').onclick=()=>show(shown-1).catch(x=>say(x.message));
+$('next').onclick=()=>show(shown+1).catch(x=>say(x.message));
 $('f').onsubmit=async e=>{
  e.preventDefault();$('go').disabled=true;$('out').hidden=true;
  try{
@@ -509,14 +512,12 @@ $('f').onsubmit=async e=>{
   for(const q of $('dest').value.split(',').map(x=>x.trim()).filter(Boolean))places.push(await geocode(q,places[0].p));
   if(places.length<2)throw Error('Inserisci almeno una destinazione.');
   const cw=$('dir').value=='1',D=+$('km').value,U=+$('up').value,type=+$('prof_').value;
-  const q={max:[-1,0,3,+$('mmax').value][type],p:type?+$('mix').value/100:null,gravel:type==1,shape:$('shape').value};
+  const q={max:[-1,0,3,+$('mmax').value][type],p:type?+$('mix').value/100:null,gravel:type==1};
   const go=p=>search(places[0].p,places.slice(1).map(d=>d.p),D,U,cw,p,q);
-  let r,note='';
-  try{r=await go(await upload(type,q))}
-  catch(x){note=`Non ho potuto applicare il profilo personalizzato (${x.message}): ho usato un profilo standard, le regole non sono garantite.`;r=await go(['fastbike-lowtraffic','trekking','trekking','trekking'][type])}
-  const wp=await waypoints(r,places);
-  await render(r,wp,places,cw);
-  say(report(r,D,U,note,q));
+  let routes,note='';
+  try{routes=await go(await upload(type,q))}
+  catch(x){note=`Non ho potuto applicare il profilo personalizzato (${x.message}): ho usato un profilo standard, le regole non sono garantite.`;routes=await go(['fastbike-lowtraffic','trekking','trekking','trekking'][type])}
+  view={routes,places,cw,D,U,q,note};await show(0);
  }catch(x){say('Non riesco a generare il percorso. '+x.message)}
  $('go').disabled=false;
 };
