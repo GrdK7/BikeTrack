@@ -42,7 +42,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <header><h1>Bike Track</h1><div><label><input type="checkbox" id="theme"> Tema scuro</label> <button type="button" id="infoBtn">Info</button></div></header>
 <dialog id="info"><h2>Come viene creato il percorso</h2><ul>
 <li>Con “Percorso ad anello” le destinazioni seguono un ordine geografico, in senso orario o antiorario. Senza, seguono l’ordine inserito e l’ultima è l’arrivo.</li>
-<li>Calcola fino a 6 varianti più 3 di adeguamento e propone al massimo 3 percorsi, mai oltre la tolleranza superiore di distanza.</li>
+<li>Anello: 5 varianti (3 strette, 2 ampie). Senza anello: fino a 6 più 3 di adeguamento. Propone al massimo 3 percorsi, mai oltre la tolleranza superiore di distanza.</li>
 <li>Rimuove avanti-indietro e piccoli cappi fino a 6 km, salvo quelli che servono una destinazione.</li>
 <li>Tolleranze: distanza da −20% a +15% (margine superiore di almeno 5 km); dislivello da −20% a +20% (margine superiore di almeno 50 m). Pesi: distanza 40%, dislivello 30%, percentuale asfalto/sterrato 30%.</li>
 <li>Strada (senza cursore): il vincolo sul fondo viene prima di dislivello e distanza.</li>
@@ -57,7 +57,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Salite: almeno 500 m al 3% medio. Punteggio = metri × pendenza %. HC oltre 80.000, 1 oltre 64.000, 2 oltre 32.000, 3 oltre 16.000, 4 oltre 8.000 (soglie dei manuali Garmin); 5 da 1.500 a 8.000. Brevi discese o tratti piani possono far parte della salita.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.15</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.16</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <label class="w"><input type="checkbox" id="loop" checked> Percorso ad anello</label>
@@ -242,17 +242,13 @@ async function search(start,dests,D,U,cw,profile,q){
   for(const [j,i] of order.entries()){const [A,B,o]=legs[i];res[i]=await get(o?[A,side(A,B,o),B]:[A,B],loop?nogos(used,A,B):'',j?0:alt);used.push(...res[i].geometry.coordinates)}
   return analyze({geometry:{coordinates:res.flatMap((x,i)=>x.geometry.coordinates.slice(i?1:0))},properties:{messages:[res[0].properties.messages[0],...res.flatMap(x=>x.properties.messages.slice(1))]}},dests,D,U,q);
  }
- async function tight(rev,o1,o2,alt,ext){
+ async function tight(rev,o1,o2,alt){
   const legs=stops.slice(1).map((b,i)=>[stops[i],b,i?o2:o1]);
-  if(ext){ // sposta il punto di ritorno oltre la destinazione più lontana
-   const far=stops.reduce((m,p)=>hav(start,p)>hav(start,m)?p:m),d=hav(start,far),i=legs.findIndex(l=>l[0]===far),X=[far[0]+(far[0]-start[0])*ext/d,far[1]+(far[1]-start[1])*ext/d];
-   legs.splice(i,1,[far,X,0],[X,legs[i][1],legs[i][2]]);
-  }
   const order=[...legs.keys()];if(rev)order.reverse();
   const r=await byLegs(legs,order,alt);
   const area=r.c.reduce((a,p,i)=>{const m=r.c[(i+1)%r.c.length];return a+p[0]*m[1]-m[0]*p[1]},0);
   if((area<0)!==cw){r.score+=3;r.ok=false}
-  r.tight=[rev,o1,o2,alt];return keep(r);
+  return keep(r);
  }
  async function line(o,alt){ // senza anello: destinazioni nell'ordine inserito
   const legs=stops.slice(1).map((b,i)=>[stops[i],b,o]);
@@ -277,8 +273,7 @@ async function search(start,dests,D,U,cw,profile,q){
  const plan=loop?[
   ()=>tight(false,vary(.07,.06),vary(.07,.06),pick(2,0)),
   ()=>tight(true,vary(.07,.06),vary(.07,.06),pick(2,0)),
-  ()=>tight(false,vary(.2,.09),vary(.03,.03),pick(2,0)),
-  ()=>tight(true,vary(.03,.03),vary(.2,.09),pick(2,0)),
+  ()=>{const r=pick(2,0);return tight(!!r,r?vary(.03,.03):vary(.2,.09),r?vary(.2,.09):vary(.03,.03),pick(2,0))},
   ()=>wide(D,pick(vn,0)),()=>wide(D,pick(vn,1))
  ]:[()=>line(0,0),()=>line(0,1),()=>line(0,2),()=>line(vary(.12,.08),0),()=>line(-vary(.12,.08),0),()=>line((pick(2,0)?1:-1)*vary(.25,.1),0)];
  for(const variant of plan){
@@ -287,16 +282,13 @@ async function search(start,dests,D,U,cw,profile,q){
  }
  if(!done)throw err;
  const b=found[0],low=b&&!b.okU&&b.up<U;
- if(!b||!b.ok&&(b.dist<dMin(D)||low)){
+ if(!loop&&(!b||!b.ok&&(b.dist<dMin(D)||low))){
   say('Adeguamento varianti in funzione dei target…');
-  const T=low?D*1.06:D;
-  let ext=b?Math.max(.5,(T-b.dist)/2.6):0,off=Math.sqrt(Math.max((T/min)**2-1,.01))/2;
+  const T=low?D*1.06:D;let off=Math.sqrt(Math.max((T/min)**2-1,.01))/2;
   for(let i=0;i<3&&!found[0]?.ok;i++){
    try{
-    if(!b)await(loop?tight(i==1,0,0,i==2?1:0):line([0,.04,-.04][i],i?0:3));
-    else if(!loop){const r=await line(i%2?-off:off,0);off*=r.dist>T?.7:1.2}
-    else if(b.tight){const r=await tight(...b.tight,ext);ext*=r.dist>T?.6:1.5}
-    else await wide(T,i);
+    if(!b)await line([0,.04,-.04][i],i?0:3);
+    else{const r=await line(i%2?-off:off,0);off*=r.dist>T?.7:1.2}
    }catch(e){err=e}
   }
  }
