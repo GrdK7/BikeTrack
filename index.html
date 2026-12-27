@@ -42,9 +42,9 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <header><h1>Bike Track</h1><div><label><input type="checkbox" id="theme"> Tema scuro</label> <button type="button" id="infoBtn">Info</button></div></header>
 <dialog id="info"><h2>Come viene creato il percorso</h2><ul>
 <li>Con “Percorso ad anello” le destinazioni seguono un ordine geografico, in senso orario o antiorario. Senza, seguono l’ordine inserito e l’ultima è l’arrivo.</li>
-<li>Calcola fino a 6 varianti più 3 di adeguamento e propone al massimo 3 percorsi, mai oltre il +10% della distanza. Con “Percorso Deterministico” attivo le varianti cambiano a ogni calcolo.</li>
+<li>Calcola fino a 6 varianti più 3 di adeguamento e propone al massimo 3 percorsi, mai oltre la tolleranza superiore di distanza.</li>
 <li>Rimuove avanti-indietro e piccoli cappi fino a 6 km, salvo quelli che servono una destinazione.</li>
-<li>Tolleranza ±10%. Pesi: distanza 40%, dislivello 30%, percentuale asfalto/sterrato 30%.</li>
+<li>Tolleranze: distanza da −20% a +15% (margine superiore di almeno 5 km); dislivello da −20% a +20% (margine superiore di almeno 50 m). Pesi: distanza 40%, dislivello 30%, percentuale asfalto/sterrato 30%.</li>
 <li>Strada (senza cursore): il vincolo sul fondo viene prima di dislivello e distanza.</li>
 <li>Destinazioni e limite mtb:scale hanno sempre la precedenza.</li>
 <li>Waypoint ogni 5–10 km circa, più le destinazioni.</li>
@@ -53,11 +53,11 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>MTB: massimo mtb:scale 3 (S3); cursore predefinito 80% sterrato.</li>
 <li>Personalizzato: mtb:scale massimo a scelta; cursore predefinito 50%.</li>
 <li>La percentuale di sterrato è un obiettivo, non una garanzia. I tratti senza dato contano come sterrato.</li>
-<li>Pendenza filtrata con media mobile su 40 m.</li>
+<li>Pendenza filtrata con media mobile su 50 m.</li>
 <li>Salite: almeno 500 m al 3% medio. Punteggio = metri × pendenza %. HC oltre 80.000, 1 oltre 64.000, 2 oltre 32.000, 3 oltre 16.000, 4 oltre 8.000 (soglie dei manuali Garmin); 5 da 1.500 a 8.000. Brevi discese o tratti piani possono far parte della salita.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.14</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.15</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <label class="w"><input type="checkbox" id="loop" checked> Percorso ad anello</label>
@@ -188,11 +188,12 @@ function interp(c,cum,s){
  const a=c[lo],b=c[hi],t=Math.min(1,Math.max(0,(s-cum[lo])/(cum[hi]-cum[lo]||1)));
  return [a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1]),a[2]+t*(b[2]-a[2]),b[3]];
 }
-// media mobile della pendenza su 40 m (±20 m attorno al punto)
+// media mobile della pendenza su 50 m (±25 m attorno al punto)
 function slopeAt(c,cum,s){
- const a=Math.max(0,s-.02),b=Math.min(cum[cum.length-1],s+.02);
+ const a=Math.max(0,s-.025),b=Math.min(cum[cum.length-1],s+.025);
  return b>a?(interp(c,cum,b)[2]-interp(c,cum,a)[2])/(b-a)/10:0;
 }
+const dMin=D=>.8*D,dMax=D=>D+Math.max(.15*D,5),uMin=U=>.8*U,uMax=U=>U+Math.max(.2*U,50);
 function analyze(f,dests,D,U,q){
  const c=prune(tagged(f),dests),cum=[0],E=new Set(),ter=[0,0,0,0];let rep=0,wrong=0,nd=0,maxM=-1;
  let z=c.find(p=>p[2]!=null)?.[2]??0;for(const p of c){if(p[2]==null)p[2]=z;else z=p[2]}
@@ -202,19 +203,18 @@ function analyze(f,dests,D,U,q){
  for(const p of c){const h=p[2];if(h>ref+5){up+=h-ref;ref=h}else if(h<ref-5)ref=h}
  const dist=cum[cum.length-1];let max=0;
  for(let s=0;s<=dist;s+=.01)max=Math.max(max,slopeAt(c,cum,s));
- const eD=Math.abs(dist-D)/D,eU=Math.abs(up-U)/U,ov=rep/dist,share=(ter[2]+ter[3])/dist;
+ const okD=dist>=dMin(D)&&dist<=dMax(D),okU=up>=uMin(U)&&up<=uMax(U),eD=Math.abs(dist-D)/D,eU=Math.abs(up-U)/U,ov=rep/dist,share=(ter[2]+ter[3])/dist;
  const mixErr=q.p==null?0:Math.abs(share-q.p);
  const miss=dests.filter(t=>!c.some(p=>hav(p,t)<1)).length;
- return {f,c,cum,dist,up,max,ter,nd,wrong,maxM,ov,miss,eD,eU,share,mixOk:mixErr<=.1,
-  score:miss*1000+wrong*100+4*eD+3*eU+3*mixErr+6*ov,ok:eD<=.1&&eU<=.1&&ov<=.08&&!miss&&wrong<=.2&&mixErr<=.1};
+ return {okD,okU,f,c,cum,dist,up,max,ter,nd,wrong,maxM,ov,miss,eD,eU,share,mixOk:mixErr<=.1,
+  score:miss*1000+wrong*100+4*eD+3*eU+3*mixErr+6*ov+(okD?0:2)+(okU?0:1.5),ok:okD&&okU&&ov<=.08&&!miss&&wrong<=.2&&mixErr<=.1};
 }
-// Funzione "Percorso Deterministico": se attiva, le forme delle varianti cambiano a ogni calcolo.
-const PERCORSO_DETERMINISTICO=true;
-const vary=(base,spread)=>Math.max(0,base+(PERCORSO_DETERMINISTICO?(Math.random()*2-1)*spread:0));
-const pick=(n,fixed)=>PERCORSO_DETERMINISTICO?Math.floor(Math.random()*n):fixed;
+const PERCORSO_CASUALE=true;
+const vary=(base,spread)=>Math.max(0,base+(PERCORSO_CASUALE?(Math.random()*2-1)*spread:0));
+const pick=(n,fixed)=>PERCORSO_CASUALE?Math.floor(Math.random()*n):fixed;
 async function search(start,dests,D,U,cw,profile,q){
  const found=[];let err,hint,short,done=0,fails=0;
- const loop=q.loop,MAX=D*1.1,n=dests.length+1,g=loop?guide(start,dests,0,0,cw):[start,...dests];
+ const loop=q.loop,MAX=dMax(D),n=dests.length+1,g=loop?guide(start,dests,0,0,cw):[start,...dests];
  const per=g.slice(1).reduce((a,p,i)=>a+hav(g[i],p),0),stops=loop?g.filter((_,i)=>i%2==0):g;
  const c=Math.cos(start[1]*rad),txt=p=>p[0].toFixed(5)+','+p[1].toFixed(5);
  const side=(A,B,o)=>[(A[0]+B[0])/2+(cw?-1:1)*o*(B[1]-A[1])*1.1057/(1.1132*c),(A[1]+B[1])/2-(cw?-1:1)*o*(B[0]-A[0])*1.1132*c/1.1057];
@@ -230,7 +230,7 @@ async function search(start,dests,D,U,cw,profile,q){
  const tooFar=km=>Object.assign(Error(`Con un target di ${D} km le destinazioni non sono raggiungibili: il percorso più breve trovato è di circa ${Math.ceil(km)} km. Porta la distanza target a circa ${Math.ceil(km)} km (+${Math.ceil(km)-D} km).`),{user:1});
  function keep(r){ // propone solo percorsi completi ed entro il +10% di distanza
   done++;
-  if(r.eU<=.1&&r.wrong<=.2&&!r.miss&&!(hint<r.dist))hint=r.dist;
+  if(r.okU&&r.wrong<=.2&&!r.miss&&!(hint<r.dist))hint=r.dist;
   if(!r.miss&&!(short<r.dist))short=r.dist;
   if(r.miss||r.dist>MAX)return r;
   const set=new Set(r.c.map(key)),i=found.findIndex(o=>Math.abs(o.dist-r.dist)<.05*r.dist&&o.c.filter(p=>set.has(key(p))).length>.9*o.c.length);
@@ -286,8 +286,8 @@ async function search(start,dests,D,U,cw,profile,q){
   if(found.filter(r=>r.ok).length>=3)break;
  }
  if(!done)throw err;
- const b=found[0],low=b&&b.eU>.1&&b.up<U;
- if(!b||!b.ok&&(b.dist<D*.9||low)){
+ const b=found[0],low=b&&!b.okU&&b.up<U;
+ if(!b||!b.ok&&(b.dist<dMin(D)||low)){
   say('Adeguamento varianti in funzione dei target…');
   const T=low?D*1.06:D;
   let ext=b?Math.max(.5,(T-b.dist)/2.6):0,off=Math.sqrt(Math.max((T/min)**2-1,.01))/2;
@@ -479,10 +479,10 @@ async function render(r,wp,places,cw){
 }
 function report(r,D,U,note,q,i){
  const m=[r.ok?'Percorso entro le tolleranze.':i?'Questo percorso non rispetta tutti i vincoli.':'Nessun percorso rispetta tutti i vincoli: questo è il migliore trovato.'];
- if(r.eU<=.1&&r.dist>D*1.1)m.push(`Per raggiungere il dislivello, porta la distanza target a circa ${Math.round(r.dist)} km (+${Math.round(r.dist-D)} km).`);
- else if(r.eU>.1&&r.up<U){const need=Math.round(r.hint||Math.max(r.dist,D)*U/Math.max(r.up,1));m.push(`Dislivello non raggiunto (${Math.round(r.up)} m su ${U}). `+(need>D*1.1?`Per raggiungerlo porta la distanza target a circa ${need} km (+${Math.round(need-D)} km)${r.hint?'':', stima indicativa'}.`:'Un percorso con quel dislivello penalizzerebbe di più gli altri vincoli.'))}
- else if(r.eU>.1)m.push(`Il dislivello supera il target (${Math.round(r.up)} m).`);
- else if(r.dist<D*.9)m.push(`Distanza sotto il target: ${r.dist.toFixed(1)} km.`);
+ if(r.okU&&r.dist>dMax(D))m.push(`Per raggiungere il dislivello, porta la distanza target a circa ${Math.round(r.dist)} km (+${Math.round(r.dist-D)} km).`);
+ else if(!r.okU&&r.up<U){const need=Math.round(r.hint||Math.max(r.dist,D)*U/Math.max(r.up,1));m.push(`Dislivello non raggiunto (${Math.round(r.up)} m su ${U}). `+(need>dMax(D)?`Per raggiungerlo porta la distanza target a circa ${need} km (+${Math.round(need-D)} km)${r.hint?'':', stima indicativa'}.`:'Un percorso con quel dislivello penalizzerebbe di più gli altri vincoli.'))}
+ else if(!r.okU)m.push(`Il dislivello supera il target (${Math.round(r.up)} m).`);
+ else if(r.dist<dMin(D))m.push(`Distanza sotto il target: ${r.dist.toFixed(1)} km.`);
  if(r.wrong>.2)m.push(`Attenzione: ${r.wrong.toFixed(1)} km non rispettano le regole del profilo.`);
  if(r.miss)m.push(`Destinazioni non raggiunte: ${r.miss}.`);
  if(r.maxM>=0)m.push(`Massimo mtb:scale rilevato: ${r.maxM}${r.maxM<6?' (S'+r.maxM+')':''}.`);
