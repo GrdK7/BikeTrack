@@ -26,7 +26,6 @@ input[type=range]:not([hidden]){padding:0;border:0;background:none}
 #pctl{position:absolute;top:0;right:0;display:flex}#pctl button+button{border-top:0;border-left:1px solid #ddd}
 #sat[aria-pressed=true]{background:#bfe3cf}
 summary{font-size:1.5em;font-weight:600;margin:20px 0 8px;cursor:pointer}
-#log{overflow-x:auto;font-size:13px}
 header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
 #msg{white-space:pre-line}
 #bar{display:flex;height:22px;border-radius:6px;overflow:hidden}
@@ -54,7 +53,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Salite: almeno 500 m al 3% medio. Punteggio = metri × pendenza %. HC oltre 80.000, 1 oltre 64.000, 2 oltre 32.000, 3 oltre 16.000, 4 oltre 8.000 (soglie dei manuali Garmin); 5 da 1.500 a 8.000. Brevi discese o tratti piani possono far parte della salita.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.19</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.20</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <label class="w"><input type="checkbox" id="loop" checked> Percorso ad anello</label>
@@ -81,7 +80,6 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 
 <p><a id="gpx" class="btn" download="anello.gpx">Scarica GPX</a></p>
 </div>
-<div id="log"></div>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
 <script>
@@ -253,8 +251,7 @@ async function search(start,dests,D,U,cw,profile,q){
   for(const [j,i] of order.entries()){const [A,B,o]=legs[i];res[i]=await get(o?[A,side(A,B,o),B]:[A,B],loop?nogos(used,A,B):'',j?0:alt);used.push(...res[i].geometry.coordinates)}
   return analyze({geometry:{coordinates:res.flatMap((x,i)=>x.geometry.coordinates.slice(i?1:0))},properties:{messages:[res[0].properties.messages[0],...res.flatMap(x=>x.properties.messages.slice(1))]}},dests,D,U,q);
  }
- let tn=0,wn=0,ext=0,num=0,kind='';
- const rec=(r,tag='')=>{LOG.push({n:num+tag,kind,r});return keep(r)};
+ let tn=0,wn=0,ext=0;
  // senza argomento: nuova proposta; con argomento: affina quella indicata
  async function tight(prev){
   let pm=prev;
@@ -263,7 +260,6 @@ async function search(start,dests,D,U,cw,profile,q){
   if(pm.ext>0){ // allunga oltre la destinazione più lontana
    const far=stops.reduce((m,p)=>hav(start,p)>hav(start,m)?p:m),d=hav(start,far),i=legs.findIndex(l=>l[0]===far),X=[far[0]+(far[0]-start[0])*pm.ext/d,far[1]+(far[1]-start[1])*pm.ext/d];
    legs.splice(i,1,[far,X,0],[X,legs[i][1],legs[i][2]]);
-   kind+=` +${pm.ext.toFixed(1)} km`;
   }
   for(const l of legs)l[2]=Math.min(l[2],1.5/Math.max(.1,hav(l[0],l[1]))); // scostamento laterale massimo 1,5 km
   let r;
@@ -272,7 +268,7 @@ async function search(start,dests,D,U,cw,profile,q){
    r=await byLegs(legs,order,pm.alt);
    r.tight={...pm,rev:inv};
    r.wrongWay=!q.anyDir&&isCW(r.c)!==cw;if(r.wrongWay){r.score+=3;r.ok=false}
-   rec(r,j?' bis':'');
+   keep(r);
    if(!r.wrongWay)break;
   }
   if(!prev&&(r.dist<bd[1]||r.dist>bd[2]))ext=Math.max(0,ext+(D-r.dist)/2.6);
@@ -282,25 +278,25 @@ async function search(start,dests,D,U,cw,profile,q){
  async function wide(prev){
   const pm=prev||{k,v:pick(vn,wn++%vn),J:Array.from({length:8},()=>vary(1,.4))};
   const r=analyze(await get(guide(start,dests,pm.k,pm.v,cw,pm.J)),dests,D,U,q);
-  r.wide=pm;rec(r);
+  r.wide=pm;keep(r);
   if(!prev&&(r.dist<bd[1]||r.dist>bd[2]))k=scaled(pm.k,D/r.dist);
  }
  async function refine(i){
   const from=best||all.filter(r=>!r.miss).sort((a,b)=>Math.abs(a.dist-D)-Math.abs(b.dist-D))[0];
-  if(!from){kind=i%2?'Ampio':'Stretto';return i%2?wide():tight()}
+  if(!from)return i%2?wide():tight();
   const bu=bandU(U),T=from.up<bu[1]?Math.min(bd[2],D*1.06):from.up>bu[2]?Math.max(bd[1],D*.94):D;
-  if(from.tight){const p=from.tight;kind='Stretto';await tight({...p,o:p.o.map(v=>vary(v,v*.2)),alt:pick(2,0),ext:Math.max(0,p.ext+(T-from.dist)/2.6)})}
-  else{const p=from.wide;kind='Ampio';await wide({...p,J:p.J.map(v=>v*vary(1,.1)),k:scaled(p.k,T/from.dist)})}
+  if(from.tight){const p=from.tight;await tight({...p,o:p.o.map(v=>vary(v,v*.2)),alt:pick(2,0),ext:Math.max(0,p.ext+(T-from.dist)/2.6)})}
+  else{const p=from.wide;await wide({...p,J:p.J.map(v=>v*vary(1,.1)),k:scaled(p.k,T/from.dist)})}
  }
  say('Calcolo i percorsi…(0%)');
  const base=(await get(stops)).geometry.coordinates,min=base.slice(1).reduce((a,p,i)=>a+hav(base[i],p),0);
- if(min>bd[3]){LOG.push({n:0,kind:'Verifica diretta',err:`Scartato: il percorso diretto (${min.toFixed(1)} km) supera il limite di distanza`});throw tooFar(min)}
+ if(min>bd[3])throw tooFar(min);
  ext=Math.max(0,(D-1.1*min)/2.6);
  let off=Math.sqrt(Math.max((D/min)**2-1,0))/2,aOff;
  async function line(fixed,alt){ // senza anello
   const o=fixed??(pick(2,0)?1:-1)*vary(off,Math.max(.04,off*.3));
   const legs=stops.slice(1).map((b,i)=>[stops[i],b,o]);
-  const r=rec(await byLegs(legs,[...legs.keys()],alt??pick(3,0)));
+  const r=keep(await byLegs(legs,[...legs.keys()],alt??pick(3,0)));
   if(fixed==null&&(r.dist<bd[1]||r.dist>bd[2]))off=clamp((off+.08)*clamp(D/r.dist,.5,2)-.08,0,1.5);
   return r;
  }
@@ -310,18 +306,16 @@ async function search(start,dests,D,U,cw,profile,q){
   aOff??=Math.sqrt(Math.max((T/min)**2-1,.01))/2;
   const r=await line(i%2?-aOff:aOff,0);aOff*=r.dist>T?.7:1.2;
  }
- const failed=e=>{LOG.push({n:num,kind,err:'Scartato: errore, '+e.message});err=e};
  // N proposte + 3 di affinamento; "tries" = massimo di richieste per iterazione
  const N=loop?5:6,tries=loop?n*(q.anyDir?1:2)+(q.anyDir?1:2):n-1,first=pick(2,0);
  total=(N+3)*tries;
  for(let i=0;i<N+3&&good.length<2;i++){
-  num=i+1;calls=i*tries;progress();
+  calls=i*tries;progress();
   const isWide=(i+first)%2;
-  kind=!loop?(i<N?'Senza anello':'Adeguamento'):isWide?'Ampio':'Stretto';
   try{
    if(i<N)await(!loop?line():isWide?wide():tight());
    else await(loop?refine(i-N):adjust(i-N));
-  }catch(e){failed(e);if(!done&&++fails>=3)throw e}
+  }catch(e){err=e;if(!done&&++fails>=3)throw e}
  }
  if(!done)throw err;
  if(!best){
@@ -496,7 +490,7 @@ async function render(r,wp,places,cw){
  drawChart(r);
  $('slopes').innerHTML='<strong>Salite</strong>'+(r.climbs.length?'<table><tr><th>Cat.</th><th>Lunghezza</th><th>Pend. media</th><th>Dislivello</th></tr>'+r.climbs.map(m=>`<tr><td><span style="color:${CAT[m.cat]}">■</span> ${m.cat}</td><td>${(m.len/1000).toFixed(1)} km</td><td>${m.g.toFixed(1)}%</td><td>${Math.round(m.gain)} m</td></tr>`).join('')+'</table>':'<p>Nessuna salita classificata.</p>');
   const nm=places.map(p=>(p.match.split(',')[0]||p.name).replace(/[\\/:*?"<>|]/g,' ').trim());
- const title=`${(nm.length>4?[...nm.slice(0,3),'altri']:nm).join(' - ')} ${view.q.loop?'anello':'percorso'} di ${Math.round(r.dist)}km`;
+ const title=`${(nm.length>4?[...nm.slice(0,3),'altri']:nm).join(' - ')} ${view.q.loop?'anello':'percorso'} ${view.q.bike} ${Math.round(r.dist)}km - D${Math.round(r.up)}m`;
  $('gpx').download=title+'.gpx';
  const tag=(p,x)=>`<${p} lat="${x[1]}" lon="${x[0]}">`;
  const gpx='<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="Anello" xmlns="http://www.topografix.com/GPX/1/1">'+wp.map(w=>tag('wpt',r.c[w.i])+`<name>${esc(w.name)}</name><sym>Pin, Red</sym></wpt>`).join('')+'<trk><name>'+esc(title)+'</name><trkseg>'+r.c.map(p=>tag('trkpt',p)+(p[2]!=null?`<ele>${p[2]}</ele>`:'')+'</trkpt>').join('')+'</trkseg></trk></gpx>';
@@ -557,46 +551,25 @@ function autocomplete(id,multi){
 }
 autocomplete('start',false);autocomplete('dest',true);
 let view;
-let LOG=[],CHOSEN=null,logCtx=null;
-function verdict(r,D,q){
- const b=bandD(D),why=[];
- if(r.miss)return 'Scartato: destinazione non raggiunta';
- if(r.dist>b[3])return 'Scartato: distanza oltre il limite superiore';
- if(r.dist<b[0])return 'Scartato: distanza sotto il limite inferiore';
- if(r.pD)why.push('distanza fuori fascia ottimale');
- if(r.pU)why.push(r.pU>1?'dislivello oltre il limite':'dislivello fuori fascia ottimale');
- if(q.p!=null&&Math.abs(r.share-q.p)>.1)why.push('asfalto/sterrato oltre ±10 punti');
- if(r.ov>.08)why.push(`tratti ripercorsi ${Math.round(r.ov*100)}%`);
- if(r.wrong>.2)why.push(`${r.wrong.toFixed(1)} km fuori dalle regole bici`);
- if(r.wrongWay)why.push('senso di marcia errato');
- if(r===CHOSEN)return why.length?'Approvato come migliore disponibile: '+why.join(', '):'Approvato: raggiunge tutti i target';
- return why.length?'Scartato: '+why.join(', '):'Conforme, non scelto: meno aderente ai requisiti';
-}
-function showLog(){ // sezione provvisoria di verifica
- if(!logCtx||!LOG.length)return;
- const {D,U,q}=logCtx,delta=(v,t,d,u)=>`${v>t?'+':''}${(v-t).toFixed(d)} ${u} (${v>t?'+':''}${Math.round((v-t)/t*100)}%)`;
- $('log').innerHTML=`<h2>Log (provvisorio)</h2><p>Proposte prodotte: ${LOG.filter(e=>e.r).length}</p><table><tr><th>N.</th><th>Tipo</th><th>Scost. distanza</th><th>Scost. dislivello</th><th>Esito</th></tr>`+LOG.map(e=>`<tr><td>${e.n}</td><td>${e.kind}</td><td>${e.r?delta(e.r.dist,D,1,'km'):'–'}</td><td>${e.r?delta(e.r.up,U,0,'m'):'–'}</td><td>${esc(e.r?verdict(e.r,D,q):e.err)}</td></tr>`).join('')+'</table>';
-}
-$('loop').onchange=()=>$('dir').disabled=!$('loop').checked;
+($('loop').onchange=()=>$('dir').parentElement.hidden=!$('loop').checked)();
 $('f').onsubmit=async e=>{
- e.preventDefault();$('go').disabled=true;$('out').hidden=true;LOG=[];CHOSEN=null;logCtx=null;$('log').innerHTML='';
+ e.preventDefault();$('go').disabled=true;$('out').hidden=true;
  try{
   say('Cerco i luoghi…');
   const places=[await geocode($('start').value)];
   for(const q of $('dest').value.split(',').map(x=>x.trim()).filter(Boolean))places.push(await geocode(q,places[0].p));
   if(places.length<2)throw Error('Inserisci almeno una destinazione.');
   const anyDir=$('dir').value=='r',cw=anyDir?Math.random()<.5:$('dir').value=='1',D=+$('km').value,U=+$('up').value,type=+$('prof_').value;
-  const q={max:[-1,0,3,+$('mmax').value][type],p:type?+$('mix').value/100:null,gravel:type==1,loop:$('loop').checked,anyDir};
-  logCtx={D,U,q};
+  const q={max:[-1,0,3,+$('mmax').value][type],p:type?+$('mix').value/100:null,gravel:type==1,loop:$('loop').checked,anyDir,bike:['strada','gravel','mtb','personalizzato'][type]};
   const go=p=>search(places[0].p,places.slice(1).map(d=>d.p),D,U,cw,p,q);
   let r,note='';
   try{r=await go(await upload(type,q))}
   catch(x){if(x.user)throw x;note=`Non ho potuto applicare il profilo personalizzato (${x.message}): ho usato un profilo standard, le regole non sono garantite.`;r=await go(['fastbike-lowtraffic','trekking','trekking','trekking'][type])}
-  view={q};CHOSEN=r;
+  view={q};
   const wp=await waypoints(r,places,q.loop);
   await render(r,wp,places,cw);
   say(report(r,D,U,note,q));
  }catch(x){say((x.user?'':'Non riesco a generare il percorso. ')+x.message)}
- $('go').disabled=false;showLog();
+ $('go').disabled=false;
 };
 </script></body></html>
