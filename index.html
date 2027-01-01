@@ -54,7 +54,7 @@ table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px so
 <li>Salite: almeno 500 m al 3% medio. Punteggio = metri × pendenza %. HC oltre 80.000, 1 oltre 64.000, 2 oltre 32.000, 3 oltre 16.000, 4 oltre 8.000 (soglie dei manuali Garmin); 5 da 1.500 a 8.000. Brevi discese o tratti piani possono far parte della salita.</li>
 <li>Escluse autostrade, superstrade e scalinate; strade principali penalizzate.</li>
 <li>I dati OpenStreetMap possono essere incompleti: verifica il percorso prima di partire.</li>
-</ul><p><strong>Bike Track, versione 0.21</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
+</ul><p><strong>Bike Track, versione 0.22</strong></p><button type="button" onclick="info.close()">Chiudi</button></dialog>
 <form id="f">
 <div class="w ac"><label>Partenza<input id="start" required autocomplete="off" placeholder="es. Trento"></label><ul id="sg-start" hidden></ul></div>
 <label class="w"><input type="checkbox" id="loop" checked> Percorso ad anello</label>
@@ -196,6 +196,7 @@ const isCW=c=>c.reduce((a,p,i)=>{const m=c[(i+1)%c.length];return a+p[0]*m[1]-m[
 const bandU=E=>[E-Math.max(220,.22*E),E-Math.max(80,.08*E),E+Math.max(100,.1*E),E+Math.max(280,.28*E)];
 // 0 nella fascia ottimale, quadratica fino a 1 al limite, molto alta oltre
 const penalty=(x,[lh,lo,hi,hh])=>{const t=x<lo?(lo-x)/(lo-lh):x>hi?(x-hi)/(hh-hi):0;return t<=1?t*t:10*t};
+const segDist=(p,a,b)=>{const k=Math.cos(p[1]*rad),dx=(b[0]-a[0])*k,dy=b[1]-a[1],t=clamp(((p[0]-a[0])*k*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy||1),0,1);return hav(p,[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1])])};
 function analyze(f,dests,D,U,q){
  const c=prune(tagged(f),dests),cum=[0],E=new Set(),ter=[0,0,0,0];let rep=0,wrong=0,nd=0,maxM=-1;
  let z=c.find(p=>p[2]!=null)?.[2]??0;for(const p of c){if(p[2]==null)p[2]=z;else z=p[2]}
@@ -208,12 +209,22 @@ function analyze(f,dests,D,U,q){
  const ov=rep/dist,share=(ter[2]+ter[3])/dist,mixErr=q.p==null?0:Math.abs(share-q.p);
  const pD=q.target?penalty(dist,bandD(D)):0,pU=q.target?penalty(up,bandU(U)):0;
  const miss=dests.filter(t=>!c.some(p=>hav(p,t)<1)).length;
- return {f,c,cum,dist,up,max,ter,nd,wrong,maxM,ov,miss,pD,pU,share,
+ return {gap:dests.map(t=>Math.round(1000*Math.min(...c.slice(1).map((b,i)=>segDist(t,c[i],b))))),f,c,cum,dist,up,max,ter,nd,wrong,maxM,ov,miss,pD,pU,share,
   score:miss*1000+wrong*100+4*pD+3*pU+3*mixErr+6*ov,ok:!pD&&!pU&&mixErr<=.1&&ov<=.08&&!miss&&wrong<=.2};
 }
 const PERCORSO_CASUALE=true;
 const vary=(base,spread)=>Math.max(0,base+(PERCORSO_CASUALE?(Math.random()*2-1)*spread:0));
 const pick=(n,fixed)=>PERCORSO_CASUALE?Math.floor(Math.random()*n):fixed;
+// ultimo punto della traccia partenza→destinazione: è dove BRouter aggancia la destinazione alla strada
+async function snap(start,dests,profile){
+ const out=[];
+ for(const t of dests){
+  await sleep(500);
+  const c=(await getJSON(`https://brouter.de/brouter?lonlats=${start.join(',')}|${t.join(',')}&profile=${profile}&alternativeidx=0&format=geojson`)).features[0].geometry.coordinates;
+  out.push(c[c.length-1].slice(0,2));
+ }
+ return out;
+}
 async function search(start,dests,D,U,cw,profile,q){
  const bd=q.target?bandD(D):[0,0,Infinity,Infinity];let num=0,kind='',err,best,hint,short,long,done=0,fails=0;
  const loop=q.loop,n=dests.length+1,g=loop?guide(start,dests,0,0,cw):[start,...dests];
@@ -333,7 +344,7 @@ async function search(start,dests,D,U,cw,profile,q){
 async function waypoints(r,places,loop){
  const near=p=>r.c.reduce((b,q,i)=>hav(q,p)<hav(r.c[b],p)?i:b,0);
  const end=loop?places[0]:places[places.length-1];
- const A=[{i:0,name:'Partenza: '+places[0].name},...places.slice(1,loop?undefined:-1).map(d=>({i:near(d.p),name:d.name,dest:1})).sort((a,b)=>a.i-b.i),{i:r.c.length-1,name:'Arrivo: '+end.name,dest:loop?0:1}];
+ const A=[{i:0,name:'Partenza: '+places[0].name},...places.slice(1,loop?undefined:-1).map(d=>({i:near(d.road||d.p),name:d.name,dest:1})).sort((a,b)=>a.i-b.i),{i:r.c.length-1,name:'Arrivo: '+end.name,dest:loop?0:1}];
  const out=[A[0]];
  for(let a=1;a<A.length;a++){
   const s0=r.cum[A[a-1].i], gap=r.cum[A[a].i]-s0;
@@ -576,7 +587,7 @@ function verdict(r,D,q){
 function showLog(){
  if(!logCtx||!LOG.length||LOG.some(e=>e.r&&e.r.ok))return;
  const {D,U,q}=logCtx,delta=(v,t,d,u)=>q.target?`${v>t?'+':''}${(v-t).toFixed(d)} ${u} (${v>t?'+':''}${Math.round((v-t)/t*100)}%)`:'–';
- $('log').innerHTML=`<h2>Log</h2><p>Proposte prodotte: ${LOG.filter(e=>e.r).length}</p><table><tr><th>N.</th><th>Tipo</th><th>Scost. distanza</th><th>Scost. dislivello</th><th>Esito</th></tr>`+LOG.map(e=>`<tr><td>${e.n}</td><td>${e.kind}</td><td>${e.r?delta(e.r.dist,D,1,'km'):'–'}</td><td>${e.r?delta(e.r.up,U,0,'m'):'–'}</td><td>${esc(e.r?verdict(e.r,D,q):e.err)}</td></tr>`).join('')+'</table>';
+ $('log').innerHTML=`<h2>Log</h2><p>Proposte prodotte: ${LOG.filter(e=>e.r).length}</p><table><tr><th>N.</th><th>Tipo</th><th>Scost. distanza</th><th>Scost. dislivello</th><th>Esito</th></tr>`+LOG.map(e=>`<tr><td>${e.n}</td><td>${e.kind}</td><td>${e.r?delta(e.r.dist,D,1,'km'):'–'}</td><td>${e.r?delta(e.r.up,U,0,'m'):'–'}</td><td>${esc(e.r?`${verdict(e.r,D,q)}. Traccia a ${e.r.gap.join(' m, ')} m dalla destinazione.`:e.err)}</td></tr>`).join('')+'</table>';
 }
 ($('loop').onchange=()=>$('dir').parentElement.hidden=!$('loop').checked)();
 ($('target').onchange=()=>{const on=$('target').checked;for(const id of ['km','up']){$(id).disabled=!on;$(id).parentElement.hidden=!on}})();
@@ -590,7 +601,7 @@ $('f').onsubmit=async e=>{
   const anyDir=$('dir').value=='r',cw=anyDir?Math.random()<.5:$('dir').value=='1',target=$('target').checked,D=target?+$('km').value:null,U=target?+$('up').value:null,type=+$('prof_').value;
   const q={max:[-1,0,3,+$('mmax').value][type],p:type?+$('mix').value/100:null,gravel:type==1,loop:$('loop').checked,anyDir,target,bike:['strada','gravel','mtb','personalizzato'][type]};
   logCtx={D,U,q};
-  const go=p=>search(places[0].p,places.slice(1).map(d=>d.p),D,U,cw,p,q);
+  const go=async p=>{const road=await snap(places[0].p,places.slice(1).map(d=>d.p),p);places.slice(1).forEach((d,i)=>d.road=road[i]);return search(places[0].p,road,D,U,cw,p,q)};
   let r,note='';
   try{r=await go(await upload(type,q))}
   catch(x){if(x.user)throw x;note=`Non ho potuto applicare il profilo personalizzato (${x.message}): ho usato un profilo standard, le regole non sono garantite.`;r=await go(['fastbike-lowtraffic','trekking','trekking','trekking'][type])}
